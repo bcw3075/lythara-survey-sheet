@@ -46,6 +46,7 @@ const EVERGREEN = new Set(["pine", "hemlock"]), OPEN_FEATS = ["clearing", "camp"
 export const FEATURES = {
   lake: { r: 55, words: /\blakes?\b|\bmere\b|\bloch\b/ }, pond: { r: 24, words: /\bponds?\b|\bpools?\b|\btarns?\b|\bspring\b/ },
   stream: { r: 0, words: /\bstreams?\b|\bbrooks?\b|\bcreeks?\b|\brivulet\b|\bbeck\b/ },
+  river: { r: 0, words: /\brivers?\b/ },   /* deep, flowing water across the map (Rhea, 2026-11-09); a stream stays shallow */
   fallen: { r: 0, words: /\bfallen\b|\btoppled\b|\bgiant log\b|\bdowned tree\b|\bdeadfall\b/ },
   dead: { r: 42, words: /\bdead\b|\bsnags?\b|\bblight(ed)?\b|\bdying\b|\bwithered\b|\brotten\b/ },
   clearing: { r: 38, words: /\bclearing\b|\bglade\b|\bmeadow\b|\bopen ground\b/ },
@@ -156,13 +157,61 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
     for (let k = -6; k <= 6; k++) { const d = k / 6 * L0; pts.push(W(f.u + Math.cos(a) * d, f.v + Math.sin(a) * d)); }
     lines.push({ id: `feat-stream-${f.i}`, kind: "creek", pts: meander(pts, .16, 3, s + 720 + f.i).map(p => L(p.x, p.y)) });
   }
+  for (const f of FT) if (f.kind === "river") lines.push({ id: `feat-river-${f.i}`, kind: "river", w: f.size ?? 1, pts: riverCourse(f) });
+  /* a river from a note (Rhea, 2026-11-12: "flow more like water along the terrain, and be a bit less uniform"): it takes the low ground across
+     the map (a cheapest path over cross-sections, the cost being the height of the ground plus a price on sharp turns), and on top of that
+     swings in loops about twelve widths long, as real rivers meander. With no direction in the note, the axis whose low path lies lowest. */
+  function riverCourse(f) {
+    /* fixed sizes in world feet, not the map's: the river is laid out around its spot alone, so it stays put when the map is extended */
+    const L0 = 900, STEP = 20, K = Math.ceil(L0 / STEP), OFF = 10, M = 14;
+    const hw0 = 17 * (f.size ?? 1), amp = hw0 * 1.6, wave = hw0 * 2 * 12;
+    const route = a => { const ca = Math.cos(a), sa = Math.sin(a), n = 2 * M + 1, H = [];
+      for (let k = -K; k <= K; k++) { const row = new Float64Array(n);
+        for (let m = -M; m <= M; m++) { const u = f.u + ca * k * STEP - sa * m * OFF, v = f.v + sa * k * STEP + ca * m * OFF, w = W(u, v); row[m + M] = elevAt(w.x, w.y) + (m * OFF / 90) ** 2;   /* a price for straying far from the spot the note named */ }
+        H.push(row); }
+      /* the near-middle sections pull toward the spot the note named, gently */
+      let cost = Float64Array.from(H[0]), from = [];
+      for (let k = 1; k < H.length; k++) { const nc = new Float64Array(n).fill(1e18), fr = new Int16Array(n);
+        for (let m = 0; m < n; m++) for (let dm = -2; dm <= 2; dm++) { const q = m + dm; if (q < 0 || q >= n) continue; const c = cost[q] + dm * dm * .4; if (c < nc[m]) { nc[m] = c; fr[m] = q; } }
+        const mid = Math.abs(k - K) <= 1; for (let m = 0; m < n; m++) nc[m] += H[k][m] + (mid ? ((m - M) * OFF / 60) ** 2 : 0);
+        cost = nc; from.push(fr); }
+      let m = 0; for (let q = 1; q < n; q++) if (cost[q] < cost[m]) m = q;
+      const offs = [m]; for (let k = from.length - 1; k >= 0; k--) { m = from[k][m]; offs.unshift(m); }
+      return { a, total: Math.min(...cost) / H.length, offs: offs.map(q => (q - M) * OFF) }; };
+    const best = f.ang != null ? route(f.ang) : [...Array(12)].map((_, k) => route(k * Math.PI / 12 + hash(f.i, 3, s + 711) * Math.PI / 12)).reduce((x, y) => y.total < x.total ? y : x);
+    const ca = Math.cos(best.a), sa = Math.sin(best.a), pts = [];
+    /* smooth the low path (it moves in 10-ft steps), then add the loops: a slow wave whose length and size wander along the river */
+    const sm3 = o => o.map((_, i) => { let t = 0, c = 0; for (let d = -3; d <= 3; d++) { const q = o[i + d]; if (q != null) { t += q; c++; } } return t / c; });
+    const low = sm3(sm3(best.offs));
+    for (let k = -K; k <= K; k++) { const al = k * STEP, ph = (best.a * 97 + f.i * 13) % 50;
+      const turn = 6.283 * al / wave + 9 * (fbm(al / (wave * 1.3) + ph, 3.7, 2, s + 741 + f.i) - .5), size = .6 + 1.4 * fbm(al / (wave * .8) + ph, 6.1, 2, s + 745 + f.i);
+      const loop = Math.sin(turn) * amp * size + (fbm(al / (wave * .3) + ph, 9.1, 2, s + 743 + f.i) - .5) * amp * .8;   /* loops of wandering size and spacing */
+      const o = low[k + K] + loop; pts.push({ u: f.u + ca * al - sa * o, v: f.v + sa * al + ca * o }); }
+    return pts; }
   const water = lines.filter(l => l.kind === "creek" || l.kind === "river"), roads = lines.filter(l => l.kind === "road" || l.kind === "track");
-  const wMul = 2 ** tune.water, halfWidth = (l, u, v) => { const n = fbm((x0 * FT_PER_MI + u) / 55, (y1 * FT_PER_MI - v) / 55, 3, s + 333); return (l.kind === "river" ? 14 + 10 * n : 2.5 + 6 * n * n) * wMul; };
+  const wMul = 2 ** tune.water, halfWidth = (l, u, v) => { const n = fbm((x0 * FT_PER_MI + u) / 55, (y1 * FT_PER_MI - v) / 55, 3, s + 333); return (l.kind === "river" ? 14 + 10 * n : 2.5 + 6 * n * n) * (l.w ?? 1) * wMul; };
+  /* a river is not one width (Rhea, 2026-11-12): along its length it swells into pools and pinches to shallow runs (a 200-ft swell), and at a bend
+     its deep line moves to the outside bank, which drops steeply, while the inside shelves gently into a shallow bar. Each river line carries
+     its running length and its bend at every point. */
+  for (const l of lines) if (l.kind === "river") { const P = l.pts, n = P.length; l.cum = [0]; for (let i = 1; i < n; i++) l.cum.push(l.cum[i - 1] + Math.hypot(P[i].u - P[i - 1].u, P[i].v - P[i - 1].v));
+    const ang = i => Math.atan2(P[Math.min(n - 1, i + 1)].v - P[Math.max(0, i - 1)].v, P[Math.min(n - 1, i + 1)].u - P[Math.max(0, i - 1)].u);
+    const turn = P.map((_, i) => { if (i < 2 || i > n - 3) return 0; let d = ang(i + 2) - ang(i - 2); d = Math.atan2(Math.sin(d), Math.cos(d)); return d / Math.max(1, l.cum[i + 2] - l.cum[i - 2]); });
+    l.bend = turn.map((_, i) => { let t = 0, c = 0; for (let d = -4; d <= 4; d++) if (turn[i + d] != null) { t += turn[i + d]; c++; } return Math.max(-1, Math.min(1, t / c * 90)); }); }
+  const riverAt = (l, u, v) => { const P = l.pts; if (P.length < 2) return -1; let best = 1e18, sd = 0, bi = 0, bt = 0;
+    for (let i = 1; i < P.length; i++) { const a = P[i - 1], b = P[i], dx = b.u - a.u, dy = b.v - a.v, l2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((u - a.u) * dx + (v - a.v) * dy) / l2));
+      const ex = u - a.u - t * dx, ey = v - a.v - t * dy, d2 = ex * ex + ey * ey; if (d2 < best) { best = d2; sd = Math.sign(dx * ey - dy * ex); bi = i; bt = t; } }
+    sd *= Math.sqrt(best);
+    /* the swell is read at the centreline's own world spot, so it stays put when the map grows (a running length would start wherever the map cut the line) */
+    const pa = P[bi - 1], pb = P[bi], cu = pa.u + bt * (pb.u - pa.u), cv = pa.v + bt * (pb.v - pa.v), bend = l.bend[bi - 1] * (1 - bt) + l.bend[bi] * bt;
+    const swell = Math.max(.5, Math.min(1.6, 1 + 2.4 * (fbm((x0 * FT_PER_MI + cu) / 170, (y1 * FT_PER_MI - cv) / 170, 3, s + 337) - .5))), n = fbm((x0 * FT_PER_MI + u) / 55, (y1 * FT_PER_MI - v) / 55, 3, s + 333);
+    const hw = (13.5 + 8 * n) * swell * Math.max(.3, l.w ?? 1) * wMul, x = sd + bend * hw * .45;   /* the channel shifted to the outside of the bend */
+    const inside = Math.sign(x) === Math.sign(bend), side = hw * (inside ? 1 + .9 * Math.abs(bend) : 1 - .25 * Math.abs(bend)), r = 1 - Math.abs(x) / side;
+    return r <= 0 ? r : inside ? r ** (1 + .8 * Math.abs(bend)) : r ** (1 - .35 * Math.abs(bend)); };
   /* close-range wander: the line is read through a slow warp, so creeks and tracks bend every few dozen feet */
   const wob = (u, v, amp, sc, k) => { const gx = x0 * FT_PER_MI + u, gy = y1 * FT_PER_MI - v; return [u + (fbm(gx / sc, gy / sc, 3, s + k) - .5) * 2 * amp, v + (fbm(gx / sc, gy / sc, 3, s + k + 5) - .5) * 2 * amp]; };
   const lineDist = (l, u, v) => { let best = 1e9; for (let i = 1; i < l.pts.length; i++) best = Math.min(best, segDist(u, v, l.pts[i - 1], l.pts[i])); return best; };
   /* water depth signal: <0 dry; 0..1 shallow edge to channel */
-  function waterAt(u, v) { let w = -1; const [a, b] = wob(u, v, 9, 70, 351); for (const l of water) { const hw = halfWidth(l, u, v), d = lineDist(l, a, b); w = Math.max(w, 1 - d / hw); }
+  function waterAt(u, v) { let w = -1; const [a, b] = wob(u, v, 9, 70, 351); for (const l of water) w = Math.max(w, l.kind === "river" ? riverAt(l, a, b) : 1 - lineDist(l, a, b) / halfWidth(l, u, v));
     for (const f of FT) if (f.kind === "lake" || f.kind === "pond") w = Math.max(w, (1 - fdist(f, u, v)) * (f.kind === "lake" ? 1.3 : .95) * Math.max(.4, f.size ?? 1) ** .3);
     /* damp ground holds standing water in its hollows: a few small pools as the land is, many and wide with Water turned up, none turned down */
     if (w < .9 && tune.water > -1) { const gx = x0 * FT_PER_MI + u, gy = y1 * FT_PER_MI - v, wp = W(u, v);
