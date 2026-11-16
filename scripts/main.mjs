@@ -511,9 +511,10 @@ async function groundAt(scene, w, cols = 40, rows = 40) {
   } catch (e) { console.warn(`${ID} | ground`, e); return { at: w, moved: 0, ground: "" }; }
 }
 const esc = t => String(t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-/* the dialog's layout, added to the page once (Foundry strips <style> from dialog content, and a cached sheet.css can lag a release) */
+/* the dialog's layout, added to the page once (Foundry strips <style> from dialog content, and a cached sheet.css can lag a release).
+   The form scrolls and its button row stays pinned inside the window: with the whole window scrolling, the button sat on the bottom edge, below the fold (live test 2026-11-15). */
 function encStyle() { if (document.getElementById("lss-enc-style")) return; const st = document.createElement("style"); st.id = "lss-enc-style";
-  st.textContent = `.lss-enc .window-content{overflow-y:auto!important}.lss-enc .lss-tune{display:grid!important;grid-template-columns:1fr 1fr;gap:4px 14px}.lss-enc .lss-tune legend{grid-column:1/-1}.lss-enc .lss-slider{display:grid;grid-template-columns:6.5em 1fr;align-items:center;gap:6px}.lss-enc .lss-slider input[type=range]{width:100%;margin:0}.lss-enc .lss-slider .hint{font-size:10px;margin:0}.lss-enc textarea{width:100%}`; document.head.appendChild(st); }
+  st.textContent = `.lss-enc .window-content{overflow:hidden!important}.lss-enc form.dialog-form{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}.lss-enc .dialog-content{flex:1 1 auto;min-height:0;overflow-y:auto;padding-right:6px}.lss-enc .form-footer{flex:0 0 auto;padding-top:8px}.lss-enc .lss-tune{display:grid!important;grid-template-columns:1fr 1fr;gap:4px 14px}.lss-enc .lss-tune legend{grid-column:1/-1}.lss-enc .lss-slider{display:grid;grid-template-columns:6.5em 1fr;align-items:center;gap:6px}.lss-enc .lss-slider input[type=range]{width:100%;margin:0}.lss-enc .lss-slider .hint{font-size:10px;margin:0}.lss-enc textarea{width:100%}`; document.head.appendChild(st); }
 async function askEncounter(scene, w, g = {}) {
   encStyle();
   const D = foundry.applications.api.DialogV2, def = `Encounter: ${scene.name} (${w.x.toFixed(2)}, ${w.y.toFixed(2)})`, place = g.place ?? "none";
@@ -527,7 +528,7 @@ async function askEncounter(scene, w, g = {}) {
       <div class="form-group"><label>Squares down</label><input type="number" name="rows" value="${g.rows ?? 40}" min="10" max="${ENC_MAX}" step="1"></div>
       <div class="form-group"><label>The party</label><select name="place">${opt("none", "Don't place them", place === "none")}${opt("edge", "At the edge they came in by", place === "edge")}${opt("middle", "In the middle (ambush)", place === "middle")}</select></div>
       <div class="form-group stacked"><label>Add to the map</label><textarea name="notes" rows="2" placeholder="e.g. a pond in the north-east, a stand of dead trees, a cave entrance on the west side facing east"></textarea>
-        <p class="hint">Known: lake, pond, stream, river, dead trees, clearing, boulders, rock outcrop, cave entrance, standing stones, ruins, campsite, fallen giant tree. Places: north, south-east, middle, edge… Anything else is kept on the scene for Claude.</p></div>
+        <p class="hint">Known: lake, pond, stream, river, dead trees, clearing, boulders, rock outcrop, cave entrance, standing stones, ruins, campsite, fallen giant tree. A campsite is lit by default: say “a campsite with a cold fire” (dead, burnt-out) or “a campsite, no fire” for the others. Places: north, south-east, middle, edge… Anything else is kept on the scene for Claude.</p></div>
       <fieldset class="lss-tune"><legend>Tune the spot (middle = the land as it is)</legend>${TUNE_LABELS.map(([k, label, lo, hi]) =>
         `<div class="lss-slider"><label>${label}</label><div><input type="range" name="tune_${k}" min="-100" max="100" step="10" value="0"><span class="hint">${lo}</span><span class="hint" style="float:right">${hi}</span></div></div>`).join("")}</fieldset>
       <p class="hint">Leave the party out to plan ahead. The map opens for you only; players don't see it until you activate it.</p>` }).catch(() => null);
@@ -805,8 +806,8 @@ async function drawEncounterScene(scene, { grow = null, reason = "redraw" } = {}
   for (const q of plan.feats.caves ?? []) { const R = q.r * .62, n = 9, a0 = q.face + 1.15, a1 = q.face + 6.283 - 1.15, pts = [...Array(n + 1)].map((_, k) => { const a = a0 + (a1 - a0) * k / n; return P(q.u + Math.cos(a) * R, q.v + Math.sin(a) * R); });
     for (let k = 0; k < n; k++) fw(pts[k], pts[k + 1]); }
   if (walls.length) await scene.createEmbeddedDocuments("Wall", walls);
-  /* campfires give light */
-  const lights = (plan.feats.camps ?? []).map(q => { const [x, y] = P(q.u, q.v); return { x, y, config: { bright: 10, dim: 25, color: "#ff9a40", alpha: .45, animation: { type: "torch", speed: 3, intensity: 4 } }, flags: { [ID]: { enc: "camp" } } }; });
+  /* lit campfires give light (a cold fire or no fire gives none) */
+  const lights = (plan.feats.camps ?? []).filter(q => (q.fire ?? "lit") === "lit").map(q => { const [x, y] = P(q.u, q.v); return { x, y, config: { bright: 10, dim: 25, color: "#ff9a40", alpha: .45, animation: { type: "torch", speed: 3, intensity: 4 } }, flags: { [ID]: { enc: "camp" } } }; });
   if (lights.length) await scene.createEmbeddedDocuments("AmbientLight", lights);
   /* difficult terrain */
   const costs = squareCosts(plan), regions = [];
@@ -840,7 +841,7 @@ export async function addEncounterNotes(scene, notes) {
   if (!game.user.isGM) throw new Error("Only a GM can change an encounter map.");
   const st = scene?.getFlag(ID, "encounter"); if (!st) throw new Error("That scene is not an encounter map.");
   const parsed = parseNotes(notes), wmi = st.cols * SQ_FT / FT_PER_MI, hmi = st.rows * SQ_FT / FT_PER_MI;
-  const add = parsed.features.map(f => ({ kind: f.kind, x: +(st.cx - wmi / 2 + f.fx * wmi).toFixed(5), y: +(st.cy + hmi / 2 - f.fy * hmi).toFixed(5), size: f.size, ang: f.ang, text: f.text }));
+  const add = parsed.features.map(f => ({ kind: f.kind, x: +(st.cx - wmi / 2 + f.fx * wmi).toFixed(5), y: +(st.cy + hmi / 2 - f.fy * hmi).toFixed(5), size: f.size, ang: f.ang, text: f.text, ...(f.fire ? { fire: f.fire } : {}) }));
   await scene.setFlag(ID, "encounter", { ...st, features: [...(st.features ?? []), ...add], notes: [st.notes, notes].filter(Boolean).join("; ").slice(0, 4000), unknown: [...(st.unknown ?? []), ...parsed.unknown] });
   const r = await drawEncounterScene(scene);
   return { added: add.map(f => f.kind), unknown: parsed.unknown, ...r };
@@ -864,7 +865,7 @@ export async function createEncounter({ x, y, cols = 40, rows = 40, name, from, 
   cols = Math.max(10, Math.min(ENC_MAX, Math.round(+cols) || 40)); rows = Math.max(10, Math.min(ENC_MAX, Math.round(+rows) || 40));
   /* notes: known features go on the map (kept in world miles), anything else is kept for Claude */
   const parsed = parseNotes(notes ?? ""), wmi = cols * SQ_FT / FT_PER_MI, hmi = rows * SQ_FT / FT_PER_MI;
-  const features = parsed.features.map(f => ({ kind: f.kind, x: +(at.x - wmi / 2 + f.fx * wmi).toFixed(5), y: +(at.y + hmi / 2 - f.fy * hmi).toFixed(5), size: f.size, ang: f.ang, text: f.text }));
+  const features = parsed.features.map(f => ({ kind: f.kind, x: +(at.x - wmi / 2 + f.fx * wmi).toFixed(5), y: +(at.y + hmi / 2 - f.fy * hmi).toFixed(5), size: f.size, ang: f.ang, text: f.text, ...(f.fire ? { fire: f.fire } : {}) }));
   const src = game.scenes.get(at.from), cover = src ? await sheetCover(src, at.x, at.y, ENC_MAX, ENC_MAX) : null;   /* room to extend */
   name = String(name ?? "").trim().slice(0, 120) || `Encounter: ${src?.name ?? "the wilds"} (${at.x.toFixed(2)}, ${at.y.toFixed(2)})`;
   const scene = await Scene.create({ name, folder: (await encFolder()).id, navigation: false, width: cols * ENC_PX, height: rows * ENC_PX, padding: 0.1,

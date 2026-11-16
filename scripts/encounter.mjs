@@ -61,12 +61,20 @@ const PLACE_WORDS = [[/north[ -]?east|\bne\b/, [.78, .22]], [/north[ -]?west|\bn
   [/\bnorth/, [.5, .2]], [/\bsouth/, [.5, .8]], [/\beast/, [.8, .5]], [/\bwest/, [.2, .5]], [/\bcent(er|re)\b|\bmiddle\b/, [.5, .5]]];
 const SPOTS = [[.3, .3], [.7, .7], [.7, .3], [.3, .7], [.5, .22], [.22, .5], [.78, .5], [.5, .78]];
 const FACING = [[/facing north|opens? north|north[- ]facing/, -Math.PI / 2], [/facing south|opens? south|south[- ]facing/, Math.PI / 2], [/facing east|opens? east|east[- ]facing/, 0], [/facing west|opens? west|west[- ]facing/, Math.PI]];
+/* a campsite's fire (Rhea, 2026-11-15, from the live test: Notion's camps can have none or a dead one): "lit" (the default),
+   "cold" (a dead fire: grey ash and charred wood, no light) or "none" (no fire at all, only the camp) */
+const FIRE_NONE = /\b(?:no|without)\s+(?:a\s+)?(?:camp)?fire(?:\s?pit)?\b|\bunlit\b|\bfireless\b/;
+const FIRE_COLD = /\b(?:cold|dead|burnt[- ]out|burned[- ]out|extinguished|doused)\s+(?:camp)?fire(?:\s?pit)?\b|\bfire\s+(?:is\s+|has\s+)?(?:gone\s+|burned\s+|burnt\s+)?out\b|\bcold\s+camp(?:site)?\b|\bashes\b/;
 /** Read notes into features placed by map fraction (fx east, fy south, 0..1). Returns { features, unknown }. */
 export function parseNotes(text) {
-  const parts = String(text ?? "").toLowerCase().split(/[;,\n]|\band\b|\bplus\b|\balso\b|\bwith\b/).map(t => t.trim()).filter(t => t.length > 1);
+  /* "a campsite with a cold fire" is one feature, not a campsite and a stray "fire" */
+  const FP = "(?:an?\\s+|the\\s+)?(?:no|cold|dead|burnt[- ]out|burned[- ]out|extinguished|doused|lit|burning|roaring|blazing)\\s+fire(?:\\s?pit)?\\b";
+  const joined = String(text ?? "").toLowerCase().replace(new RegExp(`(camp(?:site|fire)?\\b[^,;\\n]*?)\\s*(?:[,;]|\\b(?:with|and|plus|also)\\b)\\s*(${FP})(?:\\s*[,;](?=\\s*(?:in|at|on|by|near|to|facing)\\b))?`, "g"), "$1 $2");
+  const parts = joined.split(/[;,\n]|\band\b|\bplus\b|\balso\b|\bwith\b/).map(t => t.trim()).filter(t => t.length > 1);
   const features = [], unknown = []; let spot = 0;
   for (const part of parts) {
-    const kind = Object.keys(FEATURES).find(k => FEATURES[k].words.test(part));
+    const campy = FIRE_COLD.test(part) || FIRE_NONE.test(part) && /\bcamp/.test(part);   /* "dead" must not make a dead campfire a stand of dead trees */
+    const kind = campy ? "camp" : Object.keys(FEATURES).find(k => FEATURES[k].words.test(part));
     if (!kind) { unknown.push(part); continue; }
     const place = PLACE_WORDS.find(([re]) => re.test(part.replace(/facing \w+|opens? \w+|\w+[- ]facing/, "")));
     let [fx, fy] = place ? place[1] : SPOTS[spot++ % SPOTS.length];
@@ -74,7 +82,7 @@ export function parseNotes(text) {
     const size = /\bsmall\b|\blittle\b|\btiny\b/.test(part) ? .65 : /\bhuge\b|\bgiant\b|\bvast\b|\benormous\b/.test(part) && kind !== "fallen" ? 1.8 : /\blarge\b|\bbig\b|\bwide\b/.test(part) ? 1.4 : 1;
     const face = FACING.find(([re]) => re.test(part));
     const ang = face ? face[1] : /north[- ]?south|n-s|running north|running south/.test(part) ? Math.PI / 2 : /east[- ]?west|e-w|running east|running west/.test(part) ? 0 : null;
-    features.push({ kind, fx: Math.max(.05, Math.min(.95, fx)), fy: Math.max(.05, Math.min(.95, fy)), size, ang, text: part });
+    features.push({ kind, fx: Math.max(.05, Math.min(.95, fx)), fy: Math.max(.05, Math.min(.95, fy)), size, ang, text: part, ...(kind === "camp" ? { fire: FIRE_NONE.test(part) ? "none" : FIRE_COLD.test(part) ? "cold" : "lit" } : {}) });
   }
   return { features, unknown };
 }
@@ -323,7 +331,7 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
       for (let k = 0; k < 4; k++) { const [ax, ay] = corners[k], [bx, by] = corners[(k + 1) % 4], len = Math.hypot(bx - ax, by - ay), n = Math.max(2, Math.round(len / 9));
         for (let q = 0; q < n; q++) { if (r_() < .3) continue; const t0 = q / n + .02, t1 = (q + 1) / n - .02 - r_() * .25 / n; feats.ruins.push({ a: P(ax + (bx - ax) * t0, ay + (by - ay) * t0), b: P(ax + (bx - ax) * t1, ay + (by - ay) * t1), th: 2 + r_() * .6 }); } }
       for (let k = 0; k < 14; k++) { const q = P((r_() - .5) * w * 1.2, (r_() - .5) * h * 1.2); feats.rocks.push({ u: q.u, v: q.v, r: .8 + r_() * 1.6, seed: r_(), t: T.rough }); } }
-    if (f.kind === "camp") feats.camps.push({ u: f.u, v: f.v, ang: r_() * 6.283, seed: r_() });
+    if (f.kind === "camp") feats.camps.push({ u: f.u, v: f.v, ang: r_() * 6.283, seed: r_(), fire: f.fire ?? "lit" });
     if (f.kind === "fallen") { const a = f.ang ?? r_() * Math.PI, len = 48 + r_() * 22 * (f.size ?? 1); feats.fallen.push({ u: f.u, v: f.v, len, w: 4 + r_() * 1.5, ang: a, seed: r_() }); }
     if (f.kind === "cave") feats.caves.push({ u: f.u, v: f.v, r: f.r, face: f.ang ?? toC, seed: r_() });
   }
@@ -397,7 +405,7 @@ export function readPlan(plan) {
       stones: (F.stones ?? []).filter(inMap).map(q => ({ at: at(q), fallen: !!q.fallen, altar: !!q.altar })),
       ruins: (F.ruins ?? []).filter(q => inMap(q.a) || inMap(q.b)).map(q => ({ from: at(q.a), to: at(q.b) })),
       outcrops: (F.outcrops ?? []).filter(inMap).map(q => ({ at: at(q), r: r2(q.r) })),
-      camps: (F.camps ?? []).filter(inMap).map(q => ({ at: at(q) })),
+      camps: (F.camps ?? []).filter(inMap).map(q => ({ at: at(q), fire: q.fire ?? "lit" })),
       caves: (F.caves ?? []).filter(inMap).map(q => ({ at: at(q), face: r2(q.face) })),
       placed: plan.placed.filter(inMap).map(f => ({ kind: f.kind, at: at(f), r: r2(f.r) }))
     },
@@ -819,7 +827,7 @@ export function drawReal(plan, pxSq = 100, layers = "all") {
     c.restore();
     /* placed features, ground level, each with its own shadow */
     for (const g of plan.feats.fallen ?? []) giantLog(c, g.u * ppf, g.v * ppf, g.len * ppf, g.w * ppf, g.ang, g.seed, ppf);
-    for (const q of plan.feats.camps ?? []) campsite(c, q.u * ppf, q.v * ppf, q.ang, q.seed, ppf);
+    for (const q of plan.feats.camps ?? []) campsite(c, q.u * ppf, q.v * ppf, q.ang, q.seed, ppf, q.fire ?? "lit");
     for (const w of plan.feats.ruins ?? []) ruinWall(c, w.a.u * ppf, w.a.v * ppf, w.b.u * ppf, w.b.v * ppf, w.th * ppf, ppf);
     for (const q of plan.feats.stones ?? []) standingStone(c, q.u * ppf, q.v * ppf, q.w * ppf, q.h * ppf, q.ang, q, ppf);
     for (const q of plan.feats.caves ?? []) caveMouth(c, q.u * ppf, q.v * ppf, q.r * ppf, q.face, q.seed, ppf, sea.snow > .4);
@@ -981,13 +989,30 @@ function giantLog(c, x, y, L, W, ang, seed, ppf) {
   c.strokeStyle = "#2a2018"; c.lineWidth = Math.max(1, ppf * .25); c.beginPath(); for (let k = 0; k < 11; k++) { const a = ang + Math.PI + (r_() - .5) * 2.6, l = R * (.8 + r_() * .9); c.moveTo(rx, ry); c.quadraticCurveTo(rx + Math.cos(a) * l * .5, ry + Math.sin(a) * l * .5 + (r_() - .5) * R * .4, rx + Math.cos(a) * l, ry + Math.sin(a) * l); } c.stroke();
   c.fillStyle = "rgba(110,86,56,.85)"; c.beginPath(); c.ellipse(rx - ca * R * .1, ry - sa * R * .1, R * .25, R * .7, ang, 0, 7); c.fill();
 }
-/* a campsite: a ring of fire stones round ash and embers, bedrolls, a log seat and trampled ground */
-function campsite(c, x, y, ang, seed, ppf) {
+/* a campsite: a ring of fire stones round ash and embers, bedrolls, a log seat and trampled ground.
+   fire "lit" has embers (and the scene gives it light); "cold" is a dead fire: grey ash, charred sticks and a half-burnt log, no light;
+   "none" has no fire pit at all. The bedrolls and the seat sit in the same places whichever it is (the draws are kept in step). */
+function campsite(c, x, y, ang, seed, ppf, fire = "lit") {
   const r_ = rng(Math.round(seed * 9973) + 91), f = ppf;
   const g0 = c.createRadialGradient(x, y, f, x, y, 9 * f); g0.addColorStop(0, "rgba(96,78,54,.55)"); g0.addColorStop(1, "rgba(96,78,54,0)"); c.fillStyle = g0; c.beginPath(); c.arc(x, y, 9 * f, 0, 7); c.fill();
-  c.fillStyle = "#2a2622"; c.beginPath(); c.arc(x, y, 1.6 * f, 0, 7); c.fill();
-  const g1 = c.createRadialGradient(x, y, 0, x, y, 1.4 * f); g1.addColorStop(0, "rgba(255,196,96,.95)"); g1.addColorStop(.45, "rgba(214,90,30,.85)"); g1.addColorStop(1, "rgba(60,30,20,.2)"); c.fillStyle = g1; c.beginPath(); c.arc(x, y, 1.4 * f, 0, 7); c.fill();
-  for (let k = 0; k < 9; k++) { const a = k / 9 * 6.283 + r_() * .3; realRock(c, x + Math.cos(a) * 1.9 * f, y + Math.sin(a) * 1.9 * f, (.45 + r_() * .2) * f, r_()); }
+  if (fire === "none") { for (let k = 0; k < 27; k++) r_(); }
+  else {
+    c.fillStyle = "#2a2622"; c.beginPath(); c.arc(x, y, 1.6 * f, 0, 7); c.fill();
+    if (fire === "cold") {
+      const q_ = rng(Math.round(seed * 7919) + 53);
+      c.fillStyle = "rgba(128,124,116,.92)"; c.beginPath(); c.ellipse(x, y, 1.45 * f, 1.35 * f, q_() * 3, 0, 7); c.fill();
+      c.fillStyle = "rgba(168,164,154,.55)"; for (let k = 0; k < 9; k++) { const a = q_() * 6.283, d = Math.sqrt(q_()) * 1.1 * f; c.beginPath(); c.ellipse(x + Math.cos(a) * d, y + Math.sin(a) * d, (.18 + q_() * .22) * f, (.12 + q_() * .16) * f, q_() * 3, 0, 7); c.fill(); }
+      c.fillStyle = "rgba(48,44,40,.7)"; for (let k = 0; k < 6; k++) { const a = q_() * 6.283, d = Math.sqrt(q_()) * 1.15 * f; c.beginPath(); c.arc(x + Math.cos(a) * d, y + Math.sin(a) * d, (.07 + q_() * .1) * f, 0, 7); c.fill(); }
+      c.lineCap = "round";
+      for (let k = 0; k < 6; k++) { const a = q_() * 3.1416, l = (.7 + q_() * .8) * f, ox = (q_() - .5) * 1.5 * f, oy = (q_() - .5) * 1.5 * f; c.strokeStyle = "rgba(14,12,10,.9)"; c.lineWidth = Math.max(1, (.13 + q_() * .08) * f); c.beginPath(); c.moveTo(x + ox - Math.cos(a) * l / 2, y + oy - Math.sin(a) * l / 2); c.lineTo(x + ox + Math.cos(a) * l / 2, y + oy + Math.sin(a) * l / 2); c.stroke(); }
+      const la = q_() * 3.1416, lx = x + (q_() - .5) * .6 * f, ly = y + (q_() - .5) * .6 * f, ll = 1.9 * f;
+      c.strokeStyle = "#17120e"; c.lineWidth = .42 * f; c.beginPath(); c.moveTo(lx - Math.cos(la) * ll / 2, ly - Math.sin(la) * ll / 2); c.lineTo(lx + Math.cos(la) * ll / 2, ly + Math.sin(la) * ll / 2); c.stroke();
+      c.strokeStyle = "rgba(92,84,76,.6)"; c.lineWidth = .14 * f; c.beginPath(); c.moveTo(lx - Math.cos(la) * ll * .4 + 1, ly - Math.sin(la) * ll * .4 - 1); c.lineTo(lx + Math.cos(la) * ll * .4 + 1, ly + Math.sin(la) * ll * .4 - 1); c.stroke();
+    } else {
+      const g1 = c.createRadialGradient(x, y, 0, x, y, 1.4 * f); g1.addColorStop(0, "rgba(255,196,96,.95)"); g1.addColorStop(.45, "rgba(214,90,30,.85)"); g1.addColorStop(1, "rgba(60,30,20,.2)"); c.fillStyle = g1; c.beginPath(); c.arc(x, y, 1.4 * f, 0, 7); c.fill();
+    }
+    for (let k = 0; k < 9; k++) { const a = k / 9 * 6.283 + r_() * .3; realRock(c, x + Math.cos(a) * 1.9 * f, y + Math.sin(a) * 1.9 * f, (.45 + r_() * .2) * f, r_()); }
+  }
   const rolls = [["#6b4a3a", "#8a6a50"], ["#4a5a6a", "#6a7a8a"], ["#5a5a3a", "#7a7a50"]];
   for (let k = 0; k < 3; k++) { const a = ang + k * 2.1 + (r_() - .5) * .4, d = 6.2 * f, bx = x + Math.cos(a) * d, by = y + Math.sin(a) * d, [dk, lt] = rolls[k];
     c.save(); c.translate(bx, by); c.rotate(a + Math.PI / 2); c.fillStyle = "rgba(0,0,0,.25)"; c.fillRect(-1.1 * f + 3, -3 * f + 3, 2.2 * f, 6 * f); c.fillStyle = dk; c.fillRect(-1.1 * f, -3 * f, 2.2 * f, 6 * f); c.fillStyle = lt; c.fillRect(-1 * f, -2.9 * f, 2 * f, 1.8 * f); c.restore(); }
