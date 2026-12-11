@@ -435,7 +435,7 @@ export function readLand(plan) {
   const wet = g.water.filter(v => v >= .5).length, s = plan.season;
   const el = g.elev, ci = Math.min(cols - 1, Math.floor(cols / 2)), cj = Math.min(rows - 1, Math.floor(rows / 2));
   return {
-    schema: LAND_SCHEMA, cols, rows, sqFt: SQ_FT, world: { x: plan.cx, y: plan.cy }, latitude: r2(Math.max(-80, Math.min(80, 45 + plan.cy / 1150 * 25))),
+    schema: LAND_SCHEMA, cols, rows, sqFt: SQ_FT, terrainCodes: { ...T }, world: { x: plan.cx, y: plan.cy }, latitude: r2(Math.max(-80, Math.min(80, 45 + plan.cy / 1150 * 25))),
     elev: { centre: el[cj * cols + ci], min: Math.min(...el), max: Math.max(...el) }, slope: { rise, down },
     ground: { main, mix }, canopy: r2(g.canopy.reduce((a, b) => a + b, 0) / n),
     season: { yearFrac: r2(s.f), warmth: r2(s.T), rising: !!s.rising, leaf: r2(s.leaf), autumn: r2(s.autumn), snow: r2(s.snow), fresh: r2(s.fresh), dormant: r2(s.dormant) },
