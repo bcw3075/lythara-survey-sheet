@@ -2,7 +2,7 @@ import { PPM, renderMap } from "./render.mjs";
 import { CELL, lineCourse, T as TERRAIN } from "./land.mjs";
 import { classifyImage, surveyToPng, surveyFromPng, surveySlice, SURVEY_FILE, SURVEY_VERSION } from "./survey.mjs";
 import { harvestScene, restoreScene, growExplored, syncExploration, exploredArea } from "./explore.mjs";
-import { planEncounter, drawEncounter, parseNotes, squareCosts, readPlan, TRUNK_THIN, TRUNK_THICK, trunkCover, FT_PER_MI, SQ_FT } from "./encounter.mjs";
+import { planEncounter, drawEncounter, parseNotes, squareCosts, readPlan, readLand as landOfPlan, LAND_SCHEMA, TRUNK_THIN, TRUNK_THICK, trunkCover, FT_PER_MI, SQ_FT } from "./encounter.mjs";
 
 const ID = "lythara-survey-sheet";
 const IMAGE_DIR = "assets/map-tools";
@@ -946,6 +946,22 @@ export async function readEncounterMap(scene) {
     terrainCodes: { ...TERRAIN }, ...readPlan(plan),
     entry: { heading: hd, known: !!hd, edge: Math.abs(e.ey) >= Math.abs(e.ex) ? (e.ey > 0 ? "south" : "north") : (e.ex > 0 ? "east" : "west"), square: [e.ci, e.cj] } };
 }
+/** The land at a world point, read without making a scene (0.15.0; for Angel's Map Generator's yard): `x`, `y` in world miles,
+    the map's size in squares round it, and the time of year (default: the calendar now). With `from` (a sheet scene's id), trees
+    grow where that sheet's picture shows crowns, as on an encounter map made there. See encounter.mjs `readLand` for the fields. */
+export async function readLand({ x, y, cols = 30, rows = 30, from = null, yearFrac = null } = {}) {
+  if (!game.user.isGM) throw new Error("Only a GM can read the land.");
+  if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error("readLand needs a world point { x, y } in miles.");
+  cols = Math.max(4, Math.min(ENC_MAX, Math.round(cols))); rows = Math.max(4, Math.min(ENC_MAX, Math.round(rows)));
+  const sheet = from ? game.scenes.get(from) : null, cover = sheet?.getFlag(ID, "state")?.frame ? await sheetCover(sheet, x, y, cols, rows) : null;
+  const yf = Number.isFinite(yearFrac) ? yearFrac : calendarNow().yearFrac;
+  const plan = planEncounter(await encounterInput(x, y, cols, rows), { cx: x, cy: y, cols, rows, yearFrac: yf, features: [], cover });
+  return { ...landOfPlan(plan), from: sheet ? sheet.id : null };
+}
+/** A world point for a spot on the canvas of a sheet or the World Map (scene pixels), or null elsewhere; and where the party stands. */
+export const worldPoint = (scene, p) => worldPointAt(scene, p);
+export const partyPoint = () => partyWorldPoint();
+
 /* the party's members around the middle of the map, on open squares, in a loose ring */
 /* mode "middle" (ambush: the party in the centre) or "edge" (arriving: on the edge they came in by, from the last heading; south if unknown) */
 async function placeMembers(scene, mode = "middle") {
@@ -1022,7 +1038,7 @@ Hooks.on("getSceneControlButtons", controls => {
     } };
 });
 Hooks.once("ready", () => {
-  game.modules.get(ID).api = { applySheet, exportSheet, createSheet, renderSheet, linkSheets, organizeSheets, placePartyOnNewSheet, createEncounter, drawEncounterScene, readEncounterMap, addEncounterNotes, extendEncounter, returnFromEncounter, surveyWorldMap, setWorldOrigin, harvestScene, restoreScene, syncExploration, exploredArea, renderMap, world, picked, PPM, CELL };
+  game.modules.get(ID).api = { applySheet, exportSheet, createSheet, renderSheet, linkSheets, organizeSheets, placePartyOnNewSheet, createEncounter, drawEncounterScene, readEncounterMap, readLand, landSchema: LAND_SCHEMA, worldPoint, partyPoint, addEncounterNotes, extendEncounter, returnFromEncounter, surveyWorldMap, setWorldOrigin, harvestScene, restoreScene, syncExploration, exploredArea, renderMap, world, picked, PPM, CELL };
   /* the active GM quietly keeps the world record up to date from whatever sheet the party is on */
   if (game.user.isGM) setInterval(() => { const s = game.scenes.active; if (s?.getFlag(ID, "state")?.frame && game.users.activeGM?.isSelf) harvestScene(s).catch(() => {}); }, 120000);
 });

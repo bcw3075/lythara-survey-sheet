@@ -413,6 +413,37 @@ export function readPlan(plan) {
   };
 }
 
+/** The land at a spot, as plain data, for a module that sets its own map there (Angel's Map Generator's yard, 0.15.0): the same plan
+    an encounter map is drawn from, read square by square and summed up. No names, no pins, no picture. Squares count from the
+    top-left (north-west) corner, `at` [column, row]; trees' `u`/`v` are feet from that corner. LAND_SCHEMA is a promise to the reader:
+    bump it when a field changes meaning. */
+export const LAND_SCHEMA = 1;
+const T_NAMES = Object.fromEntries(Object.entries(T).map(([k, v]) => [v, k]));
+export function readLand(plan) {
+  const r = readPlan(plan), { cols, rows } = plan, n = cols * rows, g = r.grids, r2 = x => +x.toFixed(2);
+  const mix = {}; for (const t of g.terrain) { const k = T_NAMES[t] ?? "rough"; mix[k] = (mix[k] ?? 0) + 1 / n; }
+  for (const k in mix) mix[k] = r2(mix[k]);
+  const main = Object.entries(mix).sort((a, b) => b[1] - a[1])[0]?.[0] ?? "fields";
+  /* the slope: the mean height of each edge's band of squares (a quarter of the map), and which way the ground falls */
+  const band = (f) => { let s = 0, c = 0; for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) if (f(i, j)) { s += g.elev[j * cols + i]; c++; } return c ? s / c : 0; };
+  const q = Math.max(1, Math.floor(Math.min(cols, rows) / 4)), edges = { north: band((i, j) => j < q), south: band((i, j) => j >= rows - q), west: band((i, j) => i < q), east: band((i, j) => i >= cols - q) };
+  const ns = edges.north - edges.south, we = edges.west - edges.east, rise = Math.round(Math.hypot(ns, we));
+  const down = rise < 2 ? null : Math.abs(ns) >= Math.abs(we) * 2 ? (ns > 0 ? "south" : "north") : Math.abs(we) >= Math.abs(ns) * 2 ? (we > 0 ? "east" : "west") : `${ns > 0 ? "south" : "north"}-${we > 0 ? "east" : "west"}`;
+  const inMap = t => t.u >= 0 && t.v >= 0 && t.u < plan.Wft && t.v < plan.Hft;
+  const trees = plan.feats.trees.filter(inMap).map(t => ({ at: [Math.floor(t.u / SQ_FT), Math.floor(t.v / SQ_FT)], u: r2(t.u), v: r2(t.v), crown: r2(t.R), trunk: r2(t.trunk), kind: t.kind, species: t.kind === "dark" ? "oak" : t.kind.replace(/S$/, ""), young: /S$/.test(t.kind), dead: !!t.dead, evergreen: EVERGREEN.has(t.kind) }));
+  const species = {}; for (const t of trees) if (!t.dead) species[t.species] = (species[t.species] ?? 0) + 1;
+  const wet = g.water.filter(v => v >= .5).length, s = plan.season;
+  const el = g.elev, ci = Math.min(cols - 1, Math.floor(cols / 2)), cj = Math.min(rows - 1, Math.floor(rows / 2));
+  return {
+    schema: LAND_SCHEMA, cols, rows, sqFt: SQ_FT, world: { x: plan.cx, y: plan.cy }, latitude: r2(Math.max(-80, Math.min(80, 45 + plan.cy / 1150 * 25))),
+    elev: { centre: el[cj * cols + ci], min: Math.min(...el), max: Math.max(...el) }, slope: { rise, down },
+    ground: { main, mix }, canopy: r2(g.canopy.reduce((a, b) => a + b, 0) / n),
+    season: { yearFrac: r2(s.f), warmth: r2(s.T), rising: !!s.rising, leaf: r2(s.leaf), autumn: r2(s.autumn), snow: r2(s.snow), fresh: r2(s.fresh), dormant: r2(s.dormant) },
+    trees, species, water: { squares: wet, share: r2(wet / n), lines: r.lines.map(l => ({ kind: l.kind, squares: l.squares.length })) },
+    grids: { terrain: g.terrain, elev: g.elev, water: g.water, canopy: g.canopy }
+  };
+}
+
 function segDist(px, py, a, b) { const dx = b.u - a.u, dy = b.v - a.v, l2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((px - a.u) * dx + (py - a.v) * dy) / l2)); return Math.hypot(px - a.u - t * dx, py - a.v - t * dy); }
 function segBoxDist(a, b, x0, y0, x1, y1) { /* <=0 when the segment touches the box (coarse) */
   const minx = Math.min(a.u, b.u), maxx = Math.max(a.u, b.u), miny = Math.min(a.v, b.v), maxy = Math.max(a.v, b.v);
