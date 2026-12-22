@@ -550,7 +550,7 @@ export function readPlan(plan) {
   return {
     grids: { terrain, cost: Array.from(cost), elev, water: share(water), canopy: share(canopy), brush: share(brush) },
     things: {
-      trees: F.trees.filter(inMap).map(t => ({ at: at(t), trunk: r2(t.trunk), kind: t.kind, dead: !!t.dead, sight: t.trunk < TRUNK_THIN ? "open" : t.trunk >= TRUNK_THICK && !t.dead ? "blocks" : "limited", cover: trunkCover(t.trunk) })),
+      trees: F.trees.filter(inMap).map(t => ({ at: at(t), trunk: r2(t.trunk), kind: t.kind, dead: !!t.dead, thin: !!t.thin, sight: t.trunk < TRUNK_THIN ? "open" : t.trunk >= TRUNK_THICK && !t.dead ? "blocks" : "limited", cover: trunkCover(t.trunk) })),
       rocks: F.rocks.filter(q => inMap(q) && q.r >= 2.5).map(q => ({ at: at(q), r: r2(q.r), climb: !!q.big })),
       logs: F.logs.filter(inMap).map(q => ({ at: at(q), len: r2(q.len), ang: r2(q.ang) })),
       fallen: (F.fallen ?? []).filter(inMap).map(q => ({ at: at(q), len: r2(q.len), ang: r2(q.ang) })),

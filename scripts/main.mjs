@@ -567,12 +567,12 @@ const esc = t => String(t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;",
 /* the dialog's layout, added to the page once (Foundry strips <style> from dialog content, and a cached sheet.css can lag a release).
    The form scrolls and its button row stays pinned inside the window: with the whole window scrolling, the button sat on the bottom edge, below the fold (live test 2026-11-15). */
 function encStyle() { if (document.getElementById("lss-enc-style")) return; const st = document.createElement("style"); st.id = "lss-enc-style";
-  st.textContent = `.lss-enc .window-content{overflow:hidden!important}.lss-enc form.dialog-form{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}.lss-enc .dialog-content{flex:1 1 auto;min-height:0;overflow-y:auto;padding-right:6px}.lss-enc .form-footer{flex:0 0 auto;padding-top:8px}.lss-enc .lss-tune{display:grid!important;grid-template-columns:1fr 1fr;gap:4px 14px}.lss-enc .lss-tune legend{grid-column:1/-1}.lss-enc .lss-slider{display:grid;grid-template-columns:6.5em 1fr;align-items:center;gap:6px}.lss-enc .lss-slider input[type=range]{width:100%;margin:0}.lss-enc .lss-slider .hint{font-size:10px;margin:0}.lss-enc textarea{width:100%}`; document.head.appendChild(st); }
+  st.textContent = `.lss-enc .window-content{overflow:hidden!important}.lss-enc form.dialog-form{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}.lss-enc .dialog-content{flex:1 1 auto;min-height:0;overflow-y:auto;padding-right:6px}.lss-enc .form-footer{flex:0 0 auto;padding-top:8px}.lss-enc .lss-tune{display:grid!important;grid-template-columns:1fr 1fr;gap:4px 14px}.lss-enc .lss-tune legend{grid-column:1/-1}.lss-enc .lss-slider{display:grid;grid-template-columns:6.5em 1fr;align-items:center;gap:6px}.lss-enc .lss-slider input[type=range]{width:100%;margin:0}.lss-enc .lss-slider .hint{margin:0}.lss-enc textarea{width:100%}`; document.head.appendChild(st); }
 async function askEncounter(scene, w, g = {}) {
   encStyle();
   const D = foundry.applications.api.DialogV2, def = `Encounter: ${scene.name} (${w.x.toFixed(2)}, ${w.y.toFixed(2)})`, place = g.place ?? "none";
   const near = g.nearby ?? [], opt = (v, l, sel) => `<option value="${v}"${sel ? " selected" : ""}>${esc(l)}</option>`;
-  return D.input({ window: { title: g.fight ? "Fight here" : "Encounter map here", resizable: true }, classes: ["lss-enc"], position: { width: 640, height: Math.min(window.innerHeight - 40, 760), top: 20 }, ok: { label: g.fight ? "Fight here" : "Make the map" },
+  return D.input({ window: { title: g.fight ? "Fight here" : "Encounter map on a spot", resizable: true }, classes: ["lss-enc"], position: { width: 640, height: Math.min(window.innerHeight - 40, 760), top: 20 }, ok: { label: g.fight ? "Fight here" : "Make the map" },
     content: `${near.length ? `<div class="form-group"><label>Map</label><select name="reuse">${opt("", "Build a new map", false)}${near.map((n, i) => opt(n.id, `Use “${n.name}” (${n.ft} ft away)`, i === 0)).join("")}</select></div>
       <p class="hint">An encounter map already covers this spot. Using it keeps its tokens, notes and drawings; the settings below only apply to a new map.</p>` : ""}
       <p>An encounter map centred on ${g.fight ? "the party" : "the spot you clicked"}, ${Math.abs(w.x).toFixed(2)} mi ${w.x < 0 ? "west" : "east"} and ${Math.abs(w.y).toFixed(2)} mi ${w.y < 0 ? "south" : "north"} of the world origin.</p>${g.fight && g.wanted ? `<p>Where the party stands the sheet shows <b>${esc(g.wanted)}</b>.</p>` : ""}${!g.fight && g.ground ? `<p>Around your click the sheet shows <b>${esc(g.wanted)}</b>. Best match nearby: <b>${esc(g.ground)}</b>${g.water ? `. The ${g.water} you clicked runs through it` : ""}${g.moved > .005 ? `, ${Math.round(g.moved * FT_PER_MI)} ft from your click` : ""}${g.cols && g.cols !== 40 ? `, on a ${g.cols}×${g.rows} map so it all fits` : ""}.</p>` : ""}
@@ -639,42 +639,78 @@ async function fightHere() {
 /* ---------- GM window ---------- */
 let panel = null;
 const refreshPanel = () => { if (panel?.rendered) panel.render(); };
+let pinTimer = 0;
+Hooks.on("controlNote", () => { clearTimeout(pinTimer); pinTimer = setTimeout(refreshPanel, 50); });   /* the origin button waits for a selected pin */
+/* a window opens where this user left it, in the size they gave it, and never exactly over another open window */
+const PANEL_POS = "panelPos";
+function openPanel() {
+  panel ??= new SheetPanel();
+  if (panel.rendered) return panel.render({ force: true });
+  panel.tabGroups.main = "sheet"; if (!busy) panel.statusText = "";
+  const { left, top, width, height } = game.settings.get(ID, PANEL_POS) ?? {}, num = v => typeof v === "number" && Number.isFinite(v), position = { width: num(width) ? width : 480, height: num(height) ? height : "auto" };
+  if (num(left) && num(top)) Object.assign(position, { left, top });
+  return panel.render({ force: true, position }).then(() => panel.stepAside());
+}
 class SheetPanel extends foundry.applications.api.ApplicationV2 {
-  static DEFAULT_OPTIONS = { id: "lss-panel", classes: ["lss-panel"], window: { title: "Survey Sheet", resizable: true }, position: { width: 480, height: "auto" } };
+  static DEFAULT_OPTIONS = { id: "lss-panel", classes: ["lss-panel"], window: { title: "Survey Sheet", resizable: true, contentClasses: ["standard-form"] }, position: { width: 480, height: "auto" } };
+  tabGroups = { main: "sheet" };
+  #saveTimer = 0; #aside = null;
+  /* where it stands is kept a moment after it was last moved, and at once when it closes. A spot it was only pushed to by another window is not kept */
+  #keepPlace() {
+    clearTimeout(this.#saveTimer); if (!this.rendered || this.minimized) return;
+    const p = this.position, a = this.#aside, moved = !a || a.left !== p.left || a.top !== p.top, was = game.settings.get(ID, PANEL_POS) ?? {}, now = { left: moved ? p.left : was.left, top: moved ? p.top : was.top, width: p.width, height: p.height };
+    if (["left", "top", "width", "height"].some(k => now[k] !== was[k])) game.settings.set(ID, PANEL_POS, now);
+  }
+  _onPosition(position) { super._onPosition(position); clearTimeout(this.#saveTimer); this.#saveTimer = setTimeout(() => this.#keepPlace(), 400); }
+  async _preClose(options) { this.#keepPlace(); return super._preClose(options); }
+  /* a height the GM dragged the window to outlasts a change of tab */
+  changeTab(tab, group, options = {}) { if (typeof this.position.height === "number") options.updatePosition ??= false; return super.changeTab(tab, group, options); }
+  /* never exactly over another open window: down and right by a title bar, or up and left where there is no room */
+  stepAside() {
+    this.#aside = null; const others = [...foundry.applications.instances.values()].filter(a => a !== this && a.rendered && a.hasFrame).map(a => a.position), on = p => others.some(o => Math.abs(o.left - p.left) < 24 && Math.abs(o.top - p.top) < 24), from = { left: this.position.left, top: this.position.top };
+    if (on(from)) for (const step of [36, -36]) for (let i = 1; i <= 6; i++) { this.setPosition({ left: from.left + step * i, top: from.top + step * i }); const { left, top } = this.position; if (!on({ left, top })) { this.#aside = { left, top }; return; } }
+  }
   async _renderHTML() {
     const el = document.createElement("div"), sv = survey(), here = canvas.scene, isMap = isWorldMap(here), isSheet = !!here?.getFlag(ID, "state")?.frame, w = world();
-    const status = sv ? `Surveyed ${new Date(sv.date).toLocaleDateString()}: ${sv.w} by ${sv.h} miles.` : "The World Map hasn't been surveyed yet.";
+    const hexMap = here?.grid?.type >= 2 && !isSheet, pin = canvas.notes?.controlled?.length > 0, n = picked.size;
+    /* a greyed button says why: the reason stands under it, and a button with nothing wrong has none */
+    const btn = (id, label, why = "", tip = "", cls = "") => `<button type="button" data-do="${id}" class="${cls}"${why ? " disabled" : ""}${tip && !why ? ` data-tooltip="${esc(tip)}"` : ""}>${label}</button>`;
+    const hint = (...t) => [...new Set(t.filter(Boolean))].map(x => `<p class="hint">${x}</p>`).join("");
+    const noMap = hexMap ? "" : "Open the World Map to set the origin or survey it.", noPin = noMap || (pin ? "" : "Select a pin on the map to set the origin there."), noOrigin = noMap || (w.origin ? "" : "Set the origin before surveying.");
+    const noMake = !isMap ? (sv ? "Open the World Map to pick hexes for a sheet." : "Survey the World Map before making a sheet.") : n ? "" : "Use “Pick hexes for a sheet” on the left bar, then click hexes on the map.";
+    const noSheet = isSheet ? "" : "Open a sheet to redraw it.", tab = (id, label) => `<a data-action="tab" data-group="main" data-tab="${id}" class="${this.tabGroups.main === id ? "active" : ""}">${label}</a>`;
+    const page = (id, html) => `<section class="tab ${this.tabGroups.main === id ? "active" : ""}" data-group="main" data-tab="${id}">${html}</section>`;
     el.innerHTML = `
-      <section><h3>World Map</h3>
-        <p>${status} ${w.origin ? "" : "No world origin is set."}</p>
-        <div class="lss-row">
-          <button type="button" data-do="origin" ${here?.grid?.type >= 2 && !isSheet ? "" : "disabled"}>Set origin at the selected pin</button>
-          <button type="button" data-do="survey" ${here?.grid?.type >= 2 && !isSheet && w.origin ? "" : "disabled"}>Survey this map</button>
-        </div>
-        <p>${isMap ? "Pick hexes with the Pick Hexes tool, then:" : "Open the World Map to pick hexes."}</p>
-        <div class="lss-row"><input type="text" id="lss-name" placeholder="Region name, e.g. North Hills" ${isMap ? "" : "disabled"}><button type="button" data-do="make" ${isMap ? "" : "disabled"}>Make a sheet from ${picked.size} picked hex${picked.size === 1 ? "" : "es"}</button></div>
-      </section>
-      <section><h3>Encounter maps</h3>
-        <p>To plan one ahead, pick the Encounter Map Here tool (the chessboard, in the Lythara Maps group of the left-hand bar) and click a spot on any sheet or the World Map. Or make one where the party is now:</p>
-        <div class="lss-row"><button type="button" data-do="encParty">Encounter map where the party is</button></div>
-      </section>
-      <section><h3>This sheet</h3>
-        <div class="lss-row"><button type="button" data-do="refresh" ${isSheet ? "" : "disabled"}>Redraw this sheet</button><button type="button" data-do="refreshAll">Redraw all sheets</button></div>
-        <p>Sheets live in the ${SHEET_FOLDER} folder. Where sheets meet, a strip along the edge carries tokens onto the next sheet.</p>
-        <div class="lss-row"><button type="button" data-do="link">Link sheets at their edges</button><button type="button" data-do="organize">Tidy sheets into the folder</button></div>
-        <p>The party has seen about ${exploredArea()} square miles. Carrying exploration reads what the players' characters have revealed on every sheet, then shows it on every sheet and the World Map.</p>
-        <div class="lss-row"><button type="button" data-do="explore">Carry exploration everywhere</button></div>
-        <p>Paste data copied from the Survey Sheet, then apply it. Copy current sheet gives you data to paste back into the sheet.</p>
-        <textarea id="lss-paste" aria-label="Survey Sheet data"></textarea>
-        <div class="lss-row"><button type="button" data-do="apply">Apply to map</button><button type="button" data-do="copy" ${isSheet ? "" : "disabled"}>Copy current sheet</button></div>
-      </section>
-      <div class="lss-status" id="lss-status" role="status"></div>`;
+      <nav class="sheet-tabs tabs">${tab("sheet", "This sheet")}${tab("world", "World map")}${tab("encounter", "Encounter maps")}</nav>
+      ${page("sheet", `
+        <p>The party has seen about ${exploredArea()} square miles.</p>
+        <div class="lss-row">${btn("explore", "Carry exploration everywhere", "", "Shows what the players have revealed on every sheet and on the World Map", "bright")}</div>
+        <div class="lss-row">${btn("refresh", "Redraw this sheet", noSheet)}</div>${hint(noSheet)}
+        <details class="lss-data"><summary>Bring in data from the Survey Sheet page</summary>
+          <textarea id="lss-paste" aria-label="Survey Sheet data" placeholder="Paste the copied data here"></textarea>
+          <div class="lss-row">${btn("apply", "Apply to map")}${btn("copy", "Copy current sheet", noSheet && "x", "Copies this sheet, to paste into the Survey Sheet page")}</div>${hint(isSheet ? "" : "Open a sheet to copy it.")}
+        </details>
+        <hr><h4>Maintenance</h4>
+        <div class="lss-row">${btn("refreshAll", "Redraw all sheets", "", "Draws again every sheet whose land, pins or lines have changed")}</div>
+        <div class="lss-row">${btn("link", "Link sheets at their edges", "", "Rebuilds the strips that carry tokens from one sheet to the next")}${btn("organize", "Tidy sheets into the folder", "", `Moves every sheet into the ${SHEET_FOLDER} folder`)}</div>`)}
+      ${page("world", `
+        <p>${sv ? `Surveyed ${new Date(sv.date).toLocaleDateString()}: ${sv.w} by ${sv.h} miles.` : "The World Map hasn't been surveyed yet."}${w.origin ? "" : " No world origin is set."}</p>
+        <div class="form-group"><label for="lss-name">Region name</label><div class="form-fields"><input type="text" id="lss-name" placeholder="e.g. North Hills" ${isMap ? "" : "disabled"}></div></div>
+        <div class="lss-row">${btn("make", `Make a sheet from ${n} picked hex${n === 1 ? "" : "es"}`, noMake, "", "bright")}</div>${hint(noMake)}
+        <hr><h4>Survey</h4>
+        <div class="lss-row">${btn("origin", "Set origin at the selected pin", noPin, "Every sheet, pin and line is measured from the origin")}${btn("survey", "Survey this map", noOrigin, "Reads the painted map mile by mile, so sheets can be made from it")}</div>${hint(noPin, noOrigin)}`)}
+      ${page("encounter", `
+        <div class="lss-row">${btn("encParty", "Encounter map where the party is", "", "", "bright")}</div>
+        <p class="hint">To plan one ahead, use “Encounter map on a spot” on the left bar, then click a spot on a sheet or the World Map.</p>`)}
+      <p class="lss-status" id="lss-status" role="status"></p>`;
     return el;
   }
   /* the window is drawn again as hexes are picked, scenes change and jobs finish; what was typed, pasted or reported stays */
   _replaceHTML(result, content) {
     for (const id of ["#lss-name", "#lss-paste"]) { const was = content.querySelector(id); if (was) result.querySelector(id).value = was.value; }
+    if (content.querySelector(".lss-data")?.open) result.querySelector(".lss-data").open = true;
     content.replaceChildren(result);
+    result.querySelector(".lss-data").addEventListener("toggle", () => { if (!this.minimized && this.position.height === "auto") this.setPosition(); });   /* the window grows and shrinks with it */
     result.querySelector("#lss-status").textContent = this.statusText ?? "";
     const status = t => { this.statusText = t; const el = this.element?.querySelector("#lss-status"); if (el) el.textContent = t; };
     const run = async (fn, done) => { if (busy) return status(BUSY); status("Working…"); try { status(await fn()); if (done) this.render(); } catch (e) { status(e instanceof SyntaxError ? "That isn't Survey Sheet data. Copy it from the sheet again." : e.message); } };
@@ -687,8 +723,8 @@ class SheetPanel extends foundry.applications.api.ApplicationV2 {
     }), true));
     on('[data-do="survey"]', () => run(() => exclusive(async () => { const m = await surveyWorldMap(canvas.scene, f => status(`Surveying… ${Math.round(f * 100)}%`)); return `Surveyed ${m.w} by ${m.h} miles.`; }), true));
     on('[data-do="make"]', () => run(() => exclusive(async () => {
-      const name = this.element.querySelector("#lss-name"), r = await createSheet({ hexes: [...picked.values()], name: name.value });
-      picked.clear(); drawPicked(); name.value = "";
+      const r = await createSheet({ hexes: [...picked.values()], name: this.element.querySelector("#lss-name").value });
+      picked.clear(); drawPicked(); const name = this.element?.querySelector("#lss-name"); if (name) name.value = "";
       if (ui.controls.tool?.name === "pickHexes") ui.controls.activate({ control: CONTROL, tool: "select" });   /* leave the pick tool so pins can be dragged again */
       return `Made ${r.name}.`;
     }), true));
@@ -1061,6 +1097,7 @@ Hooks.once("init", () => {
   game.settings.register(ID, "world", { scope: "world", config: false, type: Object, default: WORLD_DEFAULT });
   game.settings.register(ID, "sheetNav", { name: "Show sheets in the navigation bar", hint: "Off keeps the bar to the World Map and the active sheet; sheets stay in the Overland Sheets folder of the Scenes tab.", scope: "world", config: true, type: Boolean, default: false, onChange: () => { if (isActiveGM()) organizeSheets().catch(e => ui.notifications.error(e.message)); } });
   game.settings.register(ID, "survey", { scope: "world", config: false, type: Object, default: null });
+  game.settings.register(ID, PANEL_POS, { scope: "client", config: false, type: Object, default: {} });
   game.settings.register(ID, "heading", { scope: "world", config: false, type: Object, default: null });
   game.settings.register(ID, "explored", { scope: "world", config: false, type: Object, default: { version: 1, chunks: {}, harvested: {} } });
 });
@@ -1097,18 +1134,20 @@ Hooks.on("updateScene", (scene, changed) => { if (("width" in changed || "height
 /* the module's own group in the left-hand bar (GM only). It works on the notes layer, so pins stay visible and draggable
    with its Select tool. */
 const CONTROL = "lythara";
+/* how a picking tool is used, said once each time it is picked up, not again when Foundry redraws the bar or the map */
+const told = new Set(), howTo = (tool, active, text) => { if (!active) told.delete(tool); else if (!told.has(tool)) { told.add(tool); ui.notifications.info(text); } };
 Hooks.on("getSceneControlButtons", controls => {
   if (!game.user.isGM) return;
-  controls[CONTROL] = { name: CONTROL, title: "Lythara Maps", icon: "fa-solid fa-map-location-dot", layer: "notes", order: (controls.notes?.order ?? 10) + 0.5, activeTool: "select",
-    onChange: (ev, active) => { if (!active) { setPicking(false); setEncPlacing(false); } },
+  controls[CONTROL] = { name: CONTROL, title: "Maps", icon: "fa-solid fa-map-location-dot", layer: "notes", order: (controls.notes?.order ?? 10) + 0.5, activeTool: "select",
+    onChange: (ev, active) => { if (!active) { setPicking(false); setEncPlacing(false); told.clear(); } },
     tools: {
       select: { name: "select", title: "Select and move pins", icon: "fa-solid fa-expand", order: 1 },
-      pickHexes: { name: "pickHexes", title: "Pick Hexes for a Sheet (click hexes on the World Map)", icon: "fa-solid fa-draw-polygon", order: 2, onChange: (ev, active) => setPicking(active) },
-      fightHere: { name: "fightHere", title: "Fight Here (an encounter map where the party is now)", icon: "fa-solid fa-khanda", button: true, order: 2.5, onChange: () => fightHere().catch(e => ui.notifications.error(e.message)) },
-      encounterHere: { name: "encounterHere", title: "Encounter Map Here (click a spot on a sheet or the World Map)", icon: "fa-solid fa-chess-board", order: 3, onChange: (ev, active) => setEncPlacing(active) },
-      extendMap: { name: "extendMap", title: "Extend this encounter map at an edge", icon: "fa-solid fa-expand-arrows-alt", button: true, order: 4, onChange: () => askExtend().catch(e => ui.notifications.error(e.message)) },
-      backOverland: { name: "backOverland", title: "Back to the overland (party returns to the sheet at this spot)", icon: "fa-solid fa-person-walking-arrow-right", button: true, order: 5, onChange: () => askReturn().catch(e => ui.notifications.error(e.message)) },
-      surveySheet: { name: "surveySheet", title: "Survey Sheet window", icon: "fa-solid fa-sliders", button: true, order: 6, onChange: () => { (panel ??= new SheetPanel()).render({ force: true }); } }
+      pickHexes: { name: "pickHexes", title: "Pick hexes for a sheet", icon: "fa-solid fa-draw-polygon", order: 7, onChange: (ev, active) => { setPicking(active); howTo("pick", active, !survey() ? "Survey the World Map first, in the Survey Sheet window." : isWorldMap(canvas.scene) ? "Click hexes on the World Map to pick them; click one again to drop it. Then make the sheet in the Survey Sheet window." : "Open the World Map to pick hexes."); } },
+      fightHere: { name: "fightHere", title: "Fight here", icon: "fa-solid fa-khanda", button: true, order: 2, onChange: () => fightHere().catch(e => ui.notifications.error(e.message)) },
+      encounterHere: { name: "encounterHere", title: "Encounter map on a spot", icon: "fa-solid fa-chess-board", order: 3, onChange: (ev, active) => { setEncPlacing(active); howTo("spot", active, "Click a spot on a sheet or the World Map to make an encounter map there."); } },
+      extendMap: { name: "extendMap", title: "Extend this map", icon: "fa-solid fa-expand-arrows-alt", button: true, order: 4, onChange: () => askExtend().catch(e => ui.notifications.error(e.message)) },
+      backOverland: { name: "backOverland", title: "Back to the overland", icon: "fa-solid fa-person-walking-arrow-right", button: true, order: 5, onChange: () => askReturn().catch(e => ui.notifications.error(e.message)) },
+      surveySheet: { name: "surveySheet", title: "Survey Sheet", icon: "fa-solid fa-sliders", button: true, order: 8, onChange: () => { openPanel(); } }
     } };
 });
 Hooks.once("ready", () => {
