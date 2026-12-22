@@ -189,6 +189,23 @@ test("extend changes no tree's kind where Tree cover fills open land", () => {  
   for (const [x, y] of [[-19.5, -1.7], [-7.6, -1.7], [-7.6, 16.6], [-5.9, 10.5]]) { const P = E.planEncounter(WORLD, { cx: x, cy: y, cols: 20, rows: 20, tune: { trees: 1 } }); assert.ok(P.feats.trees.length > 20);
     for (const [side, a, b] of SIDES) assert.deepEqual(moved(P, E.planEncounter(WORLD, { cx: x + a * 50 / F, cy: y + b * 50 / F, cols: 20 + Math.abs(a) * 20, rows: 20 + Math.abs(b) * 20, tune: { trees: 1 } })), [], `${x}, ${y} ${side}`); }
 });
+test("extend moves nothing beside a big creek that lies off the map", () => {
+  const W2 = { ...WORLD, lines: [{ id: "brook", kind: "creek", pts: [{ x: -15, y: 29 }, { x: -14.5, y: 0 }, { x: -15, y: -29 }] }] }, c = heightCourse(lineCourse(W2.lines[0], W2.seed)); let near = 0;
+  for (const y of [17.64, 5, -8, -20]) for (const sg of [1, -1]) for (const off of [112, 124, 140]) { const p = c.reduce((b, q) => Math.abs(q.y - y) < Math.abs(b.y - y) ? q : b), cx = p.x + sg * off / F, o = { cy: p.y, rows: 20, tune: { water: 1 } };
+    const P = E.planEncounter(W2, { ...o, cx, cols: 20 }); near += P.feats.trees.length; assert.deepEqual(moved(P, E.planEncounter(W2, { ...o, cx: cx - sg * 50 / F, cols: 40 })), [], `${y} ${sg} ${off}`); }
+  assert.ok(near > 0, "trees of the creek's strip stand on some of them");
+});
+test("a creek is about 30 ft wide 31 miles down, carries on across two drawn lines, and a road crosses it where it can be waded", () => {
+  const width = (lines, cx, cy) => { const P = E.planEncounter({ ...WORLD, lines }, { cx, cy, cols: 20, rows: 20 }), l = P.lines.find(l => l.kind === "creek"); return Math.max(...l.pts.map(p => p.hw)) * 2; };
+  const one = [{ id: "brook", kind: "creek", pts: [{ x: -15, y: 29 }, { x: -14.5, y: 0 }, { x: -15, y: -29 }] }], c = heightCourse(lineCourse(one[0], WORLD.seed)), h = P => P.lines.find(l => l.kind === "creek").pts.map(p => p.hw);
+  let run = 0, at31 = null; const L = buildLand({ seed: WORLD.seed, frame: { x0: -18, x1: -12, y0: -29, y1: 29 }, slice: makeSliceReader(WORLD.slice), lines: one }), prof = L.lines[0].profile.h.filter(v => v != null), d = prof[0] < prof[prof.length - 1] ? c.slice().reverse() : c;
+  for (let i = 1; i < d.length && !at31; i++) { run += Math.hypot(d[i].x - d[i - 1].x, d[i].y - d[i - 1].y); if (run >= 31) at31 = d[i]; }
+  const w = width(one, at31.x, at31.y); assert.ok(w > 28.5 && w < 31.5, `${w}`);
+  const road = { id: "way", kind: "road", pts: [{ x: at31.x - 4, y: at31.y }, at31, { x: at31.x + 4, y: at31.y }] }, rc = heightCourse(lineCourse(road, WORLD.seed)); let best = 1e9, x; for (const p of rc) for (const q of c) { const z = Math.hypot(p.x - q.x, p.y - q.y); if (z < best) { best = z; x = q; } }
+  const P = E.planEncounter({ ...WORLD, lines: [...one, road] }, { cx: x.x, cy: x.y, cols: 60, rows: 60 }), cost = E.squareCosts(P), rl = P.lines.find(l => l.kind === "road"); let wet = 0;
+  for (let k = 1; k < rl.pts.length; k++) { const a = rl.pts[k - 1], b = rl.pts[k], n = Math.ceil(Math.hypot(a.u - b.u, a.v - b.v)); for (let q = 0; q < n; q++) { const u = a.u + (b.u - a.u) * q / n, v = a.v + (b.v - a.v) * q / n; if (u < 0 || v < 0 || u >= 300 || v >= 300 || P.waterAt(u, v) <= 0) continue; wet++; assert.ok(cost[(v / 5 | 0) * 60 + (u / 5 | 0)] < 2, `deep on the road at ${u | 0}, ${v | 0}`); } }
+  assert.ok(wet > 10, "the road crosses the creek");
+});
 test("built features stand on dry ground when there is any, and say so when there isn't", () => {
   for (const k of ["ruins", "a campsite", "standing stones", "a cave", "an outcrop"]) {
     const p = plan("open", { notes: `a lake in the middle, ${k} in the middle` }), f = p.placed[1]; assert.ok(!f.wet && p.waterAt(f.u, f.v) < 0, k);

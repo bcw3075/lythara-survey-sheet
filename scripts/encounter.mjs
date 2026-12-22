@@ -17,7 +17,8 @@ for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
 const tbl = (x, y) => { const i = Math.floor(x), j = Math.floor(y), u = x - i, v = y - j, g = (a, b) => TBL[(b & 255) << 8 | (a & 255)];
   return (g(i, j) * (1 - u) + g(i + 1, j) * u) * (1 - v) + (g(i, j + 1) * (1 - u) + g(i + 1, j + 1) * u) * v; };
 
-/* Tree sizes in feet: canopy radius range and trunk radius. */
+/* Tree sizes in feet: canopy radius range, and how far a tree of this kind keeps from water, roads and rocks (its trunk's own size comes
+   from trunkOf). */
 const SPECIES = {
   oak: [15, 21, 1.6], oakS: [10, 14, 1.0], dark: [20, 27, 2.4], beech: [13, 18, 1.3], beechS: [9, 12, .9],
   birch: [7, 10, .6], hemlock: [9, 13, 1.1], pine: [8, 11, .9], willow: [12, 16, 1.2]
@@ -137,7 +138,7 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
   const x0 = cx - wmi / 2, y1 = cy + hmi / 2;
   /* land a mile around the map, so edges and lines have context */
   const slice = makeSliceReader(data.slice), land = buildLand({ seed: data.seed, frame: { x0: x0 - 1, x1: x0 + wmi + 1, y0: y1 - hmi - 1, y1: y1 + 1 }, slice, paint: data.paint, lines: data.lines, pins: data.pins });
-  const story = makeStory(land, { water: (x, y) => { const p = L(x, y); return Math.min(1e9, ...water.map(l => lineDist(l, p.u, p.v) - (l.pts[0]?.hw ?? 0))); },
+  const story = makeStory(land, { water: (x, y) => { const p = L(x, y); return Math.min(1e9, ...water.map(l => bankDist(l, p.u, p.v))); },
     open: (x, y) => around(x, y, 160, t => t === T.fields || t === T.rough || t === T.hills), woods: (x, y) => around(x, y, 60, t => t === T.woods || t === T.old) }), s = land.s;
   const around = (x, y, ft, ok) => { for (let k = 0; k < 6; k++) if (ok(terrainAt(x + ft / FT_PER_MI * Math.cos(k * Math.PI / 3), y + ft / FT_PER_MI * Math.sin(k * Math.PI / 3)))) return true; return false; };
   const W = (u, v) => ({ x: x0 + u / FT_PER_MI, y: y1 - v / FT_PER_MI });       /* local feet -> world miles */
@@ -197,25 +198,32 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
      between" a little creek and the 70 to 115 ft a real one would be there): CREEK.ft wide at CREEK.mi, tapering to a yard at its source. Each
      point gets its half-width and where it stands in the run of pools and shallows, one pool every six widths, both read from the whole
      course, so every map of the creek agrees. */
+  const downhill = l => { const c = heightCourse(l.course), h = (l.profile?.h ?? []).filter(v => v != null); return h.length && h[0] < h[h.length - 1] ? c.reverse() : c; };
+  /* miles run before a line's first point: a creek drawn in two lines carries on from where the upper one ends */
+  function runBefore(l, seen = new Set()) { seen.add(l); const c = downhill(l)[0]; let most = 0;
+    for (const o of land.lines) { if (o.kind !== "creek" || seen.has(o) || o.course.length < 2) continue; const d = downhill(o), e = d[d.length - 1]; if (Math.hypot(e.x - c.x, e.y - c.y) > .05) continue;
+      let len = 0; for (let i = 1; i < d.length; i++) len += Math.hypot(d[i].x - d[i - 1].x, d[i].y - d[i - 1].y); most = Math.max(most, len + runBefore(o, seen)); }
+    return most; }
   function creekSize(l, pts) {
-    const c = heightCourse(l.course), h = (l.profile?.h ?? []).filter(v => v != null), run = [0], turn = [0]; if (h.length && h[0] < h[h.length - 1]) c.reverse();
+    const c = downhill(l), run = [runBefore(l)], turn = [0];
     for (let i = 1; i < c.length; i++) { const d = Math.hypot(c[i].x - c[i - 1].x, c[i].y - c[i - 1].y); run.push(run[i - 1] + d); turn.push(turn[i - 1] + d * FT_PER_MI / (6 * creekFt(run[i - 1] + d / 2))); }
     for (const p of pts) { const w = W(p.u, p.v); let best = 1e9; for (let i = 1; i < c.length; i++) { const a = c[i - 1], b = c[i], dx = b.x - a.x, dy = b.y - a.y, t = Math.max(0, Math.min(1, ((w.x - a.x) * dx + (w.y - a.y) * dy) / (dx * dx + dy * dy || 1))), d = (w.x - a.x - t * dx) ** 2 + (w.y - a.y - t * dy) ** 2;
       if (d < best) { best = d; p.hw = creekFt(run[i - 1] + (run[i] - run[i - 1]) * t) / 2; p.turn = turn[i - 1] + (turn[i] - turn[i - 1]) * t; } } }
   }
   /* lines that pass near the map, bent a little more at close range */
-  const pad = 60, lines = [];
+  const pad = 600, lines = [];   /* feet: water reaches some 110 ft from its line, its trees 55 more, and a tree the slider adds looks 450 ft round for its kind */
   for (const l of land.lines) {
+    if (!l.course.some(p => p.x !== l.course[0].x || p.y !== l.course[0].y)) continue;   /* a line with no length */
     const pts = l.course.map(p => L(p.x, p.y)), near = pts.some((p, i) => i && segBoxDist(pts[i - 1], p, -pad, -pad, Wft + pad, Hft + pad) <= 0);
     if (!near) continue;
     const road_ = l.kind === "road" || l.kind === "track";
     /* the sheet draws l.course itself, so stay on it: only gentle extra bends (at most ~40 ft off), corners rounded below, the close wobble in waterAt */
     let fine = meander(l.course, road_ ? .015 : .03, 3, s + 900 + l.id.length).map(p => L(p.x, p.y));
-    /* round the corners (Chaikin, twice), only on the stretch within ~800 ft: no new bends, so the creek stays where the sheet draws it */
+    /* round the corners (Chaikin, twice), only on the stretch within ~1,400 ft: no new bends, so the creek stays where the sheet draws it */
     const nearSeg = (a, i, m) => (i > 0 && segBoxDist(a[i - 1], a[i], -m, -m, Wft + m, Hft + m) <= 0) || (i < a.length - 1 && segBoxDist(a[i], a[i + 1], -m, -m, Wft + m, Hft + m) <= 0);
-    fine = fine.filter((p, i, a) => nearSeg(a, i, 800));
+    fine = fine.filter((p, i, a) => nearSeg(a, i, 1400));
     if (!road_) for (let k = 0; k < 2 && fine.length > 2; k++) { const n = [fine[0]]; for (let i = 1; i < fine.length; i++) { const a = fine[i - 1], c = fine[i]; n.push({ u: a.u * .75 + c.u * .25, v: a.v * .75 + c.v * .25 }, { u: a.u * .25 + c.u * .75, v: a.v * .25 + c.v * .75 }); } n.push(fine[fine.length - 1]); fine = n; }
-    const pts_ = fine.filter((p, i, a) => nearSeg(a, i, 400)); if (l.kind === "creek") creekSize(l, pts_);
+    const pts_ = fine.filter((p, i, a) => nearSeg(a, i, 1000)); if (l.kind === "creek") creekSize(l, pts_);
     lines.push({ id: l.id, kind: l.kind, pts: pts_, sized: l.kind === "creek" });
   }
   /* placed features: world miles and feet, so they stay put when the map grows */
@@ -286,13 +294,17 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
      some 10 ft wide or more has pools too deep to wade. */
   const creekAt = (l, u, v) => { const P = l.pts; if (P.length < 2) return -1; let best = 1e18, sd = 0, i = 1, t = 0;
     for (let k = 1; k < P.length; k++) { const a = P[k - 1], b = P[k], dx = b.u - a.u, dy = b.v - a.v, q = Math.max(0, Math.min(1, ((u - a.u) * dx + (v - a.v) * dy) / (dx * dx + dy * dy || 1))), ex = u - a.u - q * dx, ey = v - a.v - q * dy, d2 = ex * ex + ey * ey; if (d2 < best) { best = d2; sd = Math.sign(dx * ey - dy * ex); i = k; t = q; } }
-    const a = P[i - 1], b = P[i], at = k => a[k] * (1 - t) + b[k] * t, W2 = at("hw"), pool = .5 + .5 * Math.sin(6.283 * at("turn") + 5 * (fbm((x0 * FT_PER_MI + at("u")) / 260, (y1 * FT_PER_MI - at("v")) / 260, 2, s + 339) - .5));
+    const a = P[i - 1], b = P[i], at = k => a[k] * (1 - t) + b[k] * t, W2 = at("hw"), ford = roads.length ? sm(15, 45, Math.min(...roads.map(l => lineDist(l, at("u"), at("v"))))) : 1;   /* a road crosses where the creek can be waded */
+    const pool = ford * (.5 + .5 * Math.sin(6.283 * at("turn") + 5 * (fbm((x0 * FT_PER_MI + at("u")) / 260, (y1 * FT_PER_MI - at("v")) / 260, 2, s + 339) - .5)));
     const bend = l.bend[i - 1] * (1 - t) + l.bend[i] * t, n = fbm((x0 * FT_PER_MI + u) / (18 + W2), (y1 * FT_PER_MI - v) / (18 + W2), 3, s + 333), hw = W2 * (1.14 - .26 * pool) * (.8 + .4 * n) * wMul, x = sd * Math.sqrt(best) + bend * hw * .4;
     const inside = Math.sign(x) === Math.sign(bend), side = hw * (inside ? 1 + .6 * Math.abs(bend) : 1 - .2 * Math.abs(bend)), r = 1 - Math.abs(x) / side; if (r <= 0) return r * Math.max(1, hw / 6);   /* so its muddy bank is as wide as a brook's, not in step with the creek */
     return Math.min(1, r * 1.5) ** (inside ? 1 + .8 * Math.abs(bend) : 1) * (.45 + .55 * sm(.35, .8, pool) * sm(5, 10, W2 * wMul)); };
   /* close-range wander: the line is read through a slow warp, so creeks and tracks bend every few dozen feet */
   const wob = (u, v, amp, sc, k) => { const gx = x0 * FT_PER_MI + u, gy = y1 * FT_PER_MI - v; return [u + (fbm(gx / sc, gy / sc, 3, s + k) - .5) * 2 * amp, v + (fbm(gx / sc, gy / sc, 3, s + k + 5) - .5) * 2 * amp]; };
   const lineDist = (l, u, v) => { let best = 1e9; for (let i = 1; i < l.pts.length; i++) best = Math.min(best, segDist(u, v, l.pts[i - 1], l.pts[i])); return best; };
+  /* feet from the edge of a sized creek, or from the line of any other water */
+  const bankDist = (l, u, v) => { if (!l.sized) return lineDist(l, u, v); let best = 1e9; for (let i = 1; i < l.pts.length; i++) { const a = l.pts[i - 1], b = l.pts[i], dx = b.u - a.u, dy = b.v - a.v, t = Math.max(0, Math.min(1, ((u - a.u) * dx + (v - a.v) * dy) / (dx * dx + dy * dy || 1)));
+    best = Math.min(best, Math.hypot(u - a.u - t * dx, v - a.v - t * dy) - (a.hw * (1 - t) + b.hw * t) * wMul); } return best; };
   /* the lakes and sea of the land itself (surveyed or painted water): the ground's own ragged edge smoothed into a shoreline, shallow for
      the first ~20 ft and swimming depth past ~40. Read on a 4-ft world lattice, so it stays put when the map grows. Until 0.16.0 this
      ground came out as dry grass. */
@@ -352,7 +364,7 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
   const speciesHere = (wx, wy, t) => { let sp = story.speciesAt(wx, wy, t); for (let k = 1; !sp && forest(t) && k < 6; k++) sp = story.speciesAt(wx + k * .004, wy - k * .003, t); return sp; };
   const treeChance = t => t === T.old ? .72 : t === T.woods ? .78 : t === T.damp ? .5 : t === T.rough ? .035 : t === T.hills ? .05 : t === T.fields ? .006 : 0;
   /* a strip of trees, mostly willow, stands along running water in open country too */
-  const chanceAt = (wx, wy, t) => { if (t !== T.fields && t !== T.rough || !water.length) return treeChance(t); const p = L(wx, wy); return water.some(l => lineDist(l, p.u, p.v) - (l.pts[0]?.hw ?? 0) < 45) ? .35 : treeChance(t); };
+  const chanceAt = (wx, wy, t) => { if (t !== T.fields && t !== T.rough || !water.length) return treeChance(t); const p = L(wx, wy); return water.some(l => bankDist(l, p.u, p.v) < 45) ? .35 : treeChance(t); };
   const coverNear = (wx, wy) => { const fx = wx * FT_PER_MI, fy = wy * FT_PER_MI; return coverAt(wx + (fbm(fx / 40, fy / 40, 2, s + 531) - .5) * .004, wy + (fbm(fx / 40, fy / 40, 2, s + 533) - .5) * .004); };
   function edgeTree(wx, wy, u, v, r3, r4, gx, gy, t, cv) {
     const lush = Math.max(0, -(tune.decay ?? 0)), cold = t === T.snow || t === T.crag || t === T.bad;
@@ -435,9 +447,9 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
         leaf: ever ? 1 : leafAt(season, j), aut: ever ? 0 : autAt(season, j), hue: (hash(gx, gy, s + 549) * 4) | 0, thin: true }); }); }
   /* stones and boulders on rough and hill ground, and a few on the creek bed */
   lattice(26, 801, (wx, wy, u, v, r3, r4) => {
-    const t = terrainAt(wx, wy), wa = waterAt(u, v);
+    const t = terrainAt(wx, wy), wa = waterAt(u, v);   /* none stands out of deep water */
     const p = t === T.hills ? .2 : t === T.rough ? .08 : t === T.crag ? .5 : t === T.snow ? .14 : t === T.bad ? .3 : forest(t) ? .04 : wa > -.6 && wa < .2 ? .25 : 0;
-    if (r3 >= nudge(p, tune.rocks, t === T.fields || forest(t) ? .03 : .12) || roadAt(u, v) < 8 || inF(["camp", "clearing"], u, v)) return;
+    if (wa > .5 || r3 >= nudge(p, tune.rocks, t === T.fields || forest(t) ? .03 : .12) || roadAt(u, v) < 8 || inF(["camp", "clearing"], u, v)) return;
     const r = (t === T.crag || t === T.hills || t === T.snow ? 2 : 1) + r4 * (t === T.snow ? 4 : 3); if (!onLog(u, v, r)) feats.rocks.push({ u, v, r, seed: r4, t });
   });
   /* boulder fields: a closer lattice inside the feature */
@@ -481,7 +493,7 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
 /* trunk thickness in feet of radius: under THIN no wall; from THIN a wall that gives limited sight; from THICK a wall that blocks sight */
 export const TRUNK_THIN = .42, TRUNK_THICK = 1.6;
 /* A creek's width in feet after so many miles from its source: 30 ft at 31 miles, growing with the water that has joined it. */
-const CREEK = { mi: 31, ft: 30, most: 45 };
+const CREEK = { mi: 31, ft: 30, most: 40 };
 const creekFt = mi => Math.min(CREEK.most, 3 + (CREEK.ft - 3) * (Math.max(0, mi) / CREEK.mi) ** .6);
 /* Standing dead trees: 5 to 9 in a hundred, in young and old woods alike (counted in hemlock woods and in Indiana's forests). */
 const SNAGS = .06;
@@ -570,8 +582,8 @@ export function readLand(plan) {
   const ns = edges.north - edges.south, we = edges.west - edges.east, rise = Math.round(Math.hypot(ns, we));
   const down = rise < 2 ? null : Math.abs(ns) >= Math.abs(we) * 2 ? (ns > 0 ? "south" : "north") : Math.abs(we) >= Math.abs(ns) * 2 ? (we > 0 ? "east" : "west") : `${ns > 0 ? "south" : "north"}-${we > 0 ? "east" : "west"}`;
   const inMap = t => t.u >= 0 && t.v >= 0 && t.u < plan.Wft && t.v < plan.Hft;
-  const trees = plan.feats.trees.filter(inMap).map(t => ({ at: [Math.floor(t.u / SQ_FT), Math.floor(t.v / SQ_FT)], u: r2(t.u), v: r2(t.v), crown: r2(t.R), trunk: r2(t.trunk), kind: t.kind, species: t.kind === "dark" ? "oak" : t.kind.replace(/S$/, ""), young: /S$/.test(t.kind), dead: !!t.dead, evergreen: EVERGREEN.has(t.kind) }));
-  const species = {}; for (const t of trees) if (!t.dead) species[t.species] = (species[t.species] ?? 0) + 1;
+  const trees = plan.feats.trees.filter(inMap).map(t => ({ at: [Math.floor(t.u / SQ_FT), Math.floor(t.v / SQ_FT)], u: r2(t.u), v: r2(t.v), crown: r2(t.R), trunk: r2(t.trunk), kind: t.kind, species: t.kind === "dark" ? "oak" : t.kind.replace(/S$/, ""), young: !!t.thin || /S$/.test(t.kind), dead: !!t.dead, evergreen: EVERGREEN.has(t.kind), thin: !!t.thin }));
+  const species = {}; for (const t of trees) if (!t.dead && !t.thin) species[t.species] = (species[t.species] ?? 0) + 1;
   const wet = g.water.filter(v => v >= .5).length, s = plan.season;
   const el = g.elev, ci = Math.min(cols - 1, Math.floor(cols / 2)), cj = Math.min(rows - 1, Math.floor(rows / 2));
   return {

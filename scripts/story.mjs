@@ -60,8 +60,8 @@ export function makeStory(land, close = null) {
   }
   /* the same woods up close, by what was measured in them (logs of the cartography study, December 2026): willow only along the water's own
      strip (30 to 65 ft; two studies' abstracts), birch where open ground is near or in a stand coming back after cutting (1 to 5 acres), oak
-     first on dry ridges with a few pines, beech a small share of the tall trees outside its own patches (it is mostly in the thin growth
-     below: thinAt in encounter.mjs) */
+     first on dry ridges with a few pines, beech a small share of the tall trees outside its own patches (it is mostly in the thin
+     growth below, which encounter.mjs lays out) */
   function speciesClose(x, y, t) {
     const k = Math.round(x * 5280), m = Math.round(y * 5280), h = hash(k, m, 31), h2 = hash(k, m, 32), h3 = hash(k, m, 33), pick = (kind, pal) => ({ kind, col: P[pal || kind][(h3 * P[pal || kind].length) | 0] });
     const bank = close.water(x, y) < 55;
