@@ -57,8 +57,8 @@ export function paintGround(land, buf, w, h, V, contours) {
         if (L >= 0 && ((leftL >= 0 && leftL !== L) || (up >= 0 && up !== L))) { const a = leftL < 0 ? L : leftL, b = up < 0 ? L : up, idx = Math.floor(Math.max(L, a, b) / 500) !== Math.floor(Math.min(L, a, b) / 500), w = (rough || open) ? 1 : .75;
           /* where the lines would close up (under 5 px apart) only the 500-ft ones are drawn */
           const steep = Math.hypot(E[k + 1] - E[k - 1], E[k + GW] - E[k - GW]) / (2 * CELL) * 5 > ivl(L) * V.ppm;
-          if (idx) { heavy = 1; col = mix(col, [48, 38, 26], .8 * w); } else if (!steep) col = mix(col, [58, 48, 34], .34 * w); }
-        if (!heavy && (leftH || prevIdx[px])) col = mix(col, [48, 38, 26], .62);   /* the 500-ft lines are two pixels wide */
+          if (idx) { heavy = 1; col = mix(col, [48, 38, 26], .6 * w); } else if (!steep) col = mix(col, [58, 48, 34], .34 * w); }
+        if (!heavy && (leftH || prevIdx[px])) col = mix(col, [48, 38, 26], .45);   /* the 500-ft lines are two pixels wide */
         prevIdx[px] = heavy; leftH = heavy;
         leftL = L; prevRow[px] = L;
       }

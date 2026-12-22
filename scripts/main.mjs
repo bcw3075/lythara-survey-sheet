@@ -9,7 +9,7 @@ const ID = "lythara-survey-sheet";
 const IMAGE_DIR = "assets/map-tools";
 const PIN_FOLDER = "Survey Sheet Pins";
 const KIND_ICON = { village: "icons/svg/village.svg", camp: `modules/${ID}/icons/camp.svg`, ruin: `modules/${ID}/icons/ruin.svg`, gate: `modules/${ID}/icons/gate.svg`, site: `modules/${ID}/icons/site.svg` };
-const RENDER_VERSION = 9, MAX_PX = 16000, MARGIN = 3;
+const RENDER_VERSION = 10, MAX_PX = 16000, MARGIN = 3;
 const PIN_STYLE = { hasBackground: false, alwaysShowTooltip: true, dropShadowEnabled: true, dropShadowColor: "#000000", dropShadowAlpha: 0.8, dropShadowDistance: 0, dropShadowBlur: 2, dropShadowAngle: 0, strokeColor: "#000000", strokeAlpha: 1, strokeThickness: 4 };
 
 const FP = () => foundry.applications.apps.FilePicker.implementation;
@@ -755,12 +755,16 @@ function drawHexLines(zoom, state) {
   hexLines.clear();
   for (const l of lineCache.courses) {
     if (!l.course.some(p => inFrame(state.frame, p, 2))) continue;
-    const water = l.kind === "creek" || l.kind === "river";
-    hexLines.lineStyle((l.kind === "river" ? 3.5 : l.kind === "track" ? 1.6 : 2.2) / zoom, water ? 0x2f7ea6 : 0x6d5a44, 1); trace(l.course);
+    /* travellers steer by these, so they stand out from the woods: a dark edge under a pale line. A stream starts thin and widens as it runs */
+    if (l.kind === "creek" || l.kind === "river") {
+      const runs = []; let run = 0, last = null;
+      l.course.forEach((p, i) => { if (i) run += Math.hypot(p.x - l.course[i - 1].x, p.y - l.course[i - 1].y); const px = Math.round((l.kind === "river" ? 2.4 : 1) * 4 + 2.6 * 4 * Math.min(1, (run / 40) ** .6)) / 4; if (last?.px === px) last.pts.push(p); else { last?.pts.push(p); runs.push(last = { px, pts: [p] }); } });
+      for (const [wide, color, alpha] of [[1.6, 0x12344a, .8], [0, 0x5fb4d8, 1]]) for (const r of runs) { hexLines.lineStyle({ width: (r.px + wide) / zoom, color, alpha, cap: PIXI.LINE_CAP.ROUND, join: PIXI.LINE_JOIN.ROUND }); trace(r.pts); }
+    } else for (const [px, color] of l.kind === "track" ? [[3, 0x3a2c1c], [1.4, 0xd8c493]] : [[4.6, 0x3a2c1c], [2.4, 0xe8d6a4]]) { hexLines.lineStyle(px / zoom, color, 1); trace(l.course); }
   }
   /* A pale line under a dark one keeps the hex edges readable on both dark forest and pale pasture. */
   const g = survey() ? mapGeometry() : null;
-  if (g) for (const [width, color, alpha] of [[3.2, 0xf1e6c9, 0.45], [1.3, 0x1f2a24, 0.9]]) {
+  if (g) for (const [width, color, alpha] of [[2.4, 0xf1e6c9, 0.4], [1, 0x1f2a24, 0.65]]   /* the grid ranks last */) {
     hexLines.lineStyle(width / zoom, color, alpha);
     for (const h of state.hexes ?? []) { const v = g.hex(h).vertices; trace([...v, v[0]]); }
   }
