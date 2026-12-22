@@ -104,7 +104,7 @@ export async function worldFlow({ survey, origin, seed, lines = [], pins = [] },
   /* the size a creek of the GM's has is hers to say, so no side stream comes into it bigger than it is there: the whole branch is drawn smaller */
   const share = new Map();
   /* a creek's last mile hands its water on only where the course truly ends there, on land, and the next mile is free ground */
-  const carries = k => { const e = ends.get(k), q = target(k); return next.get(k) < 0 && !!e && q >= 0 && dir[q] !== SEA && !next.has(q) && area[k] >= START && ground(e.x, e.y).fw < .5; }, isOwn = k => !carries(k);
+  const carries = k => { const e = ends.get(k), q = target(k); return next.get(k) < 0 && !!e && q >= 0 && dir[q] !== SEA && !next.has(q) && area[k] >= START && !(ground(e.x, e.y).fw > .5 && DX.some((_, d) => dir[step(k, d)] === SEA)); }, isOwn = k => !carries(k);
   for (const k of [...next.keys()].filter(k => !isOwn(k))) next.delete(k);
   await rest(.9);
   const runs = k => dir[k] !== SEA && area[k] >= START && !next.has(k), main = new Map();
@@ -144,7 +144,7 @@ export function streamsIn(F, box, { ground, seed, lines = [], streamFt = () => 1
   const endAt = new Map(own.filter(c => c.length).map(c => { const e = c[c.length - 1]; const i = Math.floor(e.x + origin.x), j = Math.floor(origin.y - e.y); return [i < 0 || j < 0 || i >= W || j >= H ? -1 : j * W + i, e]; }));
   const mid = (a, b, t = .5) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
   /* a mile's piece of its stream: a bend from the way in, by the low spot, to the way out */
-  const pieces = new Map(), piece = k => { let v = pieces.get(k); if (v) return v; let n = spot(k); const m = mainOf(k), q = target(k), e = endAt.get(k), M = m >= 0 ? spot(m) : null;
+  const pieces = new Map(), piece = k => { let v = pieces.get(k); if (v) return v; let n = spot(k); const m = mainOf(k), q = target(k), M = m >= 0 ? spot(m) : null, e = M ? null : endAt.get(k);
     const A = e ? { ...e, h: Math.max(n.h, e.h ?? n.h) } : M ? { ...mid(M, n), h: (Math.max(M.h, n.h) + n.h) / 2, run: M.run } : { x: n.x, y: n.y, h: n.h, run: 0 }, head = !e && !M; let C;
     if (q < 0) C = { x: n.x + (n.x - A.x) * .5, y: n.y + (n.y - A.y) * .5, h: n.h };
     else if (dir[q] === OWN) { const o = nearestOwn(own, n); C = o ? { x: o.x, y: o.y, h: Math.min(n.h, o.h ?? n.h), joins: true } : { ...mid(n, middle(F, q)), h: n.h }; }
@@ -154,20 +154,26 @@ export function streamsIn(F, box, { ground, seed, lines = [], streamFt = () => 1
   const wander = p => wandered(p, own, s);
   /* from a stream's first mile to where it ends, or leaves the box, through any lake; then only what runs on land is kept */
   const wet = p => ground(p.x, p.y).fw > .55, found = [];
-  const walk = k0 => { const pts = []; let turns = 0, joins = false;
+  const side = (p, q, a) => (q.x - p.x) * (a.y - p.y) - (q.y - p.y) * (a.x - p.x), crossing = (a, b) => { for (const c of own) for (let i = 1; i < c.length; i++) { const p = c[i - 1], q = c[i]; if (Math.abs(p.x - a.x) > 2 || Math.abs(p.y - a.y) > 2) continue;
+    const s1 = side(p, q, a), s2 = side(p, q, b); if (s1 * s2 < 0 && side(a, b, p) * side(a, b, q) < 0) return mid(a, b, s1 / (s1 - s2)); } return null; };
+  const walk = (k0, carry) => { const pts = []; let turns = 0, joins = false;
     const add = list => { list = list.map(wander); let len = 0; const at = list.map((p, i) => len += i ? Math.hypot(p.x - list[i - 1].x, p.y - list[i - 1].y) : 0), whole = Math.max(1, Math.round(len * 5280 / (6 * streamFt(list[list.length >> 1].run))));   /* whole pools to a piece, so the next starts even */
       list.forEach((p, i) => { if (i || !pts.length) pts.push({ ...p, turn: turns + whole * at[i] / (len || 1), wet: wet(p) }); }); turns += whole; };
-    for (let k = k0; ; ) { const P = piece(k), q = target(k), run = P.n.run;
+    const into = (from, q, run) => { const J = piece(q).at(.5), c = mid(from, piece(q).n), at = t => ({ x: (1 - t) ** 2 * from.x + 2 * t * (1 - t) * c.x + t * t * J.x, y: (1 - t) ** 2 * from.y + 2 * t * (1 - t) * c.y + t * t * J.y, h: Math.max(from.h, J.h) + (J.h - Math.max(from.h, J.h)) * t, run }); add([0, .33, .66, 1].map(at)); };
+    if (carry) into({ ...carry, h: carry.h ?? 0 }, k0, carry.run);
+    else     for (let k = k0; ; ) { const P = piece(k), q = target(k), run = P.n.run;
       add(Array.from({ length: 9 }, (_, i) => P.at(i / 8))); if (q < 0 || !inside(k)) break;
       if (dir[q] === OWN) { joins = !!P.C.joins; break; }
-      if (!area[q]) { add([0, .33, .66, 1].map(t => ({ ...mid(P.C, spot(q), t), h: P.C.h, run }))); break; }   /* the sea */
-      if (mainOf(q) !== k) { const J = piece(q).at(.5), c = mid(P.C, piece(q).n), at = t => ({ x: (1 - t) ** 2 * P.C.x + 2 * t * (1 - t) * c.x + t * t * J.x, y: (1 - t) ** 2 * P.C.y + 2 * t * (1 - t) * c.y + t * t * J.y, h: P.C.h + (Math.min(P.C.h, J.h) - P.C.h) * t, run }); add([0, .33, .66, 1].map(at)); break; }
+      if (!area[q]) { add([0, .33, .66, 1].map(t => ({ ...mid(P.C, spot(q), t), h: P.C.h, run })));   /* the sea, and on until it is reached */
+        const a = spot(k), b = spot(q); for (let n = 0; n < 12 && !pts[pts.length - 1].wet; n++) { const p = pts[pts.length - 1], g = { ...p, x: p.x + .1 * (b.x - a.x), y: p.y + .1 * (b.y - a.y) }; g.wet = wet(g); pts.push(g); } break; }
+      if (mainOf(q) !== k) { into(P.C, q, run); break; }
       k = q; }
+    if (carry || (endAt.has(k0) && mainOf(k0) < 0)) for (let i = Math.min(pts.length - 1, 16); i > 0; i--) { const at = crossing(pts[i - 1], pts[i]); if (at) { pts.splice(0, i, { ...pts[i - 1], ...at }); break; } }   /* the way on may lie back over the creek's last bend: start from there */
     let part = null, n = 0; const parts = [];
     pts.forEach((p, i) => { if (p.wet && (pts[i - 1]?.wet ?? true) && (pts[i + 1]?.wet ?? true)) { part = null; return; } if (!part) parts.push(part = []); part.push(p); if (p.wet && i && !pts[i - 1].wet) part = pts[i + 1] && !pts[i + 1].wet ? part : null; });
     for (const list of parts) { if (list.length < 2) continue; const ends = joins && list[list.length - 1] === pts[pts.length - 1];
-      found.push({ id: `stream-${k0}${n++ ? "-" + n : ""}`, kind: "creek", auto: true, joins: ends, pts: list.map(p => ({ x: +p.x.toFixed(5), y: +p.y.toFixed(5), h: +p.h.toFixed(1), cut: +Math.max(0, ground(p.x, p.y).e - p.h).toFixed(1), run: +p.run.toFixed(2), turn: +p.turn.toFixed(2) })) }); } };
-  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const k = j * W + i; if (!area[k] || dir[k] > END) continue; const m = mainOf(k); if (m < 0 || !inside(m)) walk(k); }
+      found.push({ id: `stream-${k0}${carry ? "-on" : ""}${n++ ? "-" + n : ""}`, kind: "creek", auto: true, joins: ends, pts: list.map(p => ({ x: +p.x.toFixed(5), y: +p.y.toFixed(5), h: +p.h.toFixed(1), cut: +Math.max(0, ground(p.x, p.y).e - p.h).toFixed(1), run: +p.run.toFixed(2), turn: +p.turn.toFixed(2) })) }); } };
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const k = j * W + i; if (!area[k] || dir[k] > END) continue; const m = mainOf(k); if (m < 0 || !inside(m)) walk(k); if (m >= 0 && endAt.has(k)) walk(k, endAt.get(k)); }
   return found;
 }
 

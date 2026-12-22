@@ -336,13 +336,15 @@ function withProfiles(w, meta, data) {
 /* The small streams of the whole world (flow.mjs), kept as a picture beside the survey and worked out again when the survey, the seed, the
    lines or a village changes. That takes about a minute, once, with a notice that shows how far it is. Null where there can be none: a
    survey from before heights, or a player's page with no record yet. */
-let flowCache = null, flowJob = null;
+const flowCache = new Map(); let flowJob = null;   /* the last two, so a change taken back costs nothing */
+const keepFlow = (key, flow) => { flowCache.delete(key); flowCache.set(key, flow); if (flowCache.size > 2) flowCache.delete(flowCache.keys().next().value); return flow; };
 async function worldStreams(w, meta, data) {
   if ((meta.version ?? 1) < 2) return null;
-  const key = strHash(flowKey(meta, w)); if (flowCache?.key === key) return flowCache.flow;
+  const key = strHash(flowKey(meta, w)); if (flowCache.has(key)) return flowCache.get(key);
   if (flowJob?.key === key) return flowJob.run;
   const before = flowJob?.run, run = (async () => {
     await before?.catch(() => {});   /* one at a time: a job for what the world was a moment ago ends first */
+    if (flowCache.has(key)) return flowCache.get(key);
     const kept = game.settings.get(ID, "streams"); let flow = null;
     if (kept?.key === key) { try { flow = await flowFromPng(`${route(kept.path)}?v=${key}`, meta.origin, key); if (flow && (flow.w !== data.w || flow.h !== data.h)) flow = null; } catch (e) { console.warn(`${ID} | streams`, e); } }
     if (!flow) {
@@ -354,13 +356,13 @@ async function worldStreams(w, meta, data) {
         let last = performance.now();
         const rest = share => { if (performance.now() - last < 40) return; return new Promise(res => { ch.port1.onmessage = () => { last = performance.now(); note?.update?.({ pct: Math.min(.99, share) }); res(); }; ch.port2.postMessage(0); }); };
         flow = await worldFlow({ survey: data, origin: meta.origin, seed: w.seed | 0, lines: withProfiles(w, meta, data), pins: w.pins }, rest);
-        flowCache = { key, flow };
+        keepFlow(key, flow);
         try { const blob = await flowToPng(flow, key); try { await FP().createDirectory("data", IMAGE_DIR); } catch (e) { /* already there */ }
         const up = blob && await FP().upload("data", IMAGE_DIR, new File([blob], FLOW_FILE, { type: "image/png" }), {}, { notify: false });
         if (up?.path) await game.settings.set(ID, "streams", { key, path: up.path }); else throw new Error("the upload was refused"); } catch (e) { console.warn(`${ID} | the streams could not be kept, so the next page works them out again`, e); }
       } finally { ch.port1.close(); note?.update?.({ pct: 1 }); }
     }
-    flowCache = { key, flow }; return flow;
+    return keepFlow(key, flow);
   })();
   flowJob = { key, run }; try { return await run; } finally { if (flowJob?.run === run) flowJob = null; }
 }
