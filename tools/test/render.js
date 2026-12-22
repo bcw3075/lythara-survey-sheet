@@ -1,6 +1,6 @@
 /* Render encounter-map jobs in headless Chromium.
    node render.js '<jobs JSON>' [outDir]
-   job: {name, data:"sheetA.json", cx, cy, cols, rows, pxSq, style:"real", yearFrac, tune:{trees,brush,rocks,water,relief,decay}, notes, layers}
+   job: {name, data:"sheetA.json", cx, cy, cols, rows, pxSq, yearFrac, tune:{trees,brush,rocks,water,relief,decay}, notes, layers}
    Data files are sheet exports (api.exportSheet) in TEST_DATA (default tools/test/data, git-ignored: they hold campaign pins). */
 const { chromium } = require("playwright"), fs = require("fs"), path = require("path");
 (async () => {

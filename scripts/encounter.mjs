@@ -3,7 +3,7 @@
    and a map that grows keeps everything already on it. Coordinates: world miles (x east, y north) as everywhere else;
    inside this file, local feet from the map's top-left corner (u east, v south). */
 import { CELL, T, buildLand, hash, fbm, meander, snowlineAt } from "./land.mjs";
-import { STORY_GROUND, makeStory } from "./story.mjs";
+import { makeStory } from "./story.mjs";
 import { makeSliceReader } from "./survey.mjs";
 
 export const FT_PER_MI = 5280, SQ_FT = 5;
@@ -896,12 +896,6 @@ function realConifer(c, x, y, R, col, seed, ppf) {
     }
   }
   const tip = ramp(RAMP_CONIFER, .95); c.fillStyle = `rgb(${tip.map(v => v | 0)})`; c.beginPath(); c.arc(x - R * .05, y - R * .06, R * .1, 0, 7); c.fill();
-}
-function willowStrands(c, x, y, R, col, seed, ppf) {
-  const r_ = rng(Math.round(seed * 9973) + 41); c.lineWidth = Math.max(1, ppf * .05); c.globalAlpha = .32;
-  for (let i = 0; i < 110; i++) { const a = r_() * 6.283, d0 = R * (.7 + r_() * .25), L = R * (.12 + r_() * .2); c.strokeStyle = shade(col, -(Math.cos(a) + Math.sin(a)) * 18 - 6);
-    c.beginPath(); c.moveTo(x + Math.cos(a) * d0, y + Math.sin(a) * d0); c.quadraticCurveTo(x + Math.cos(a + .1) * (d0 + L * .6), y + Math.sin(a + .1) * (d0 + L * .6), x + Math.cos(a + .05) * (d0 + L), y + Math.sin(a + .05) * (d0 + L)); c.stroke(); }
-  c.globalAlpha = 1;
 }
 function realRock(c, x, y, R, seed, snowy = false) {
   const key = Math.round(seed * 999), pts = [];

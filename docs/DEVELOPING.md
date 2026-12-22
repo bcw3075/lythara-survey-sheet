@@ -10,12 +10,13 @@ How the code works and why it is built this way, for anyone changing it. User-fa
 | `scripts/survey.mjs` | Reads the painted world map into one byte per mile; slices for a sheet | no |
 | `scripts/story.mjs` | Storybook trees for sheets; `speciesAt` (tree species by terrain, wetness, forest age and altitude) | no |
 | `scripts/render.mjs` | `paintGround` and `renderMap` for sheet images | no |
-| `scripts/encounter.mjs` | Encounter maps: `planEncounter` (pure data), `squareCosts`, `readPlan` (a plan as plain data), `drawEncounter`/`drawReal` (canvas) | no |
+| `scripts/encounter.mjs` | Encounter maps: `planEncounter` (pure data), `squareCosts`, `readPlan` (a plan as plain data), `parseNotes`, `drawEncounter` (canvas) | no |
+| `scripts/rules.mjs` | The rules main.mjs works by that need no Foundry: checks on pasted data, where gates go, daylight, terrain rectangles, where a party can stand | no |
 | `scripts/explore.mjs` | Exploration carry-over between scenes (FogExploration) | yes |
 | `scripts/main.mjs` | Everything Foundry: settings, hooks, sheets, pins, gates, party sync, tools, dialogs, encounter scenes, API | yes |
 | `tools/build-sheet.py` | Copies the shared files into the companion web page between `/*SHARED-BEGIN*/` and `/*SHARED-END*/` | — |
 
-The first five files are pure so they run in a plain browser: generation and drawing are tested with Playwright outside Foundry, and the companion page uses the same code (land parity).
+The first six files are pure so they run in a plain browser: generation and drawing are tested with Playwright outside Foundry, and the companion page uses the same code (land parity).
 
 ## Coordinates and determinism
 - World coordinates are **miles** from the world origin (a pin set with `setWorldOrigin`), x east, y north.
@@ -25,8 +26,13 @@ The first five files are pure so they run in a plain browser: generation and dra
 
 ## Data the module stores
 - World settings: `world` (seed, origin, pins, lines, paint), `survey` (survey metadata; the survey itself is a PNG in `assets/map-tools/`), `explored` (exploration store), `heading` (party's last travel direction, unit vector), `sheetNav`.
-- Scene flags (`flags["lythara-survey-sheet"]`): `state` (sheets: frame, hexes, the survey slice with its height fields `sliceSea`/`sliceMass`, render key, fingerprint; `exportSheet` sends all three so the companion page gets real heights — a sheet saved before 0.11.3 gets them on its next refresh), `encounter` (encounter maps: centre, size, source scene, sliders, features, notes, crown mask `cover`), `gate` (edge gate regions).
+- Scene flags (`flags["lythara-survey-sheet"]`): `state` (sheets: frame, hexes, the survey slice with its height fields `sliceSea`/`sliceMass`, render key, fingerprint; `exportSheet` sends all three so the companion page gets real heights — a sheet saved before 0.11.3 gets them on its next refresh), `encounter` (encounter maps: centre, size, source scene, sliders, features, notes, crown mask `cover`, `generator`), `held` (an encounter map whose darkness the GM set by hand), `gate` (edge gate regions).
 - Every document the module creates carries a module flag (e.g. `enc`), so a rebuild deletes only the module's own documents, never the GM's.
+
+## One thing at a time
+- `exclusive` holds the buttons and tools: one build, extend or redraw per browser. A window waiting for an answer doesn't take it (`askOnce` only stops a second window).
+- Work the hooks start waits in a queue (`inTurn`) instead of being refused: `partyTurn` (tokens and marker), `pinTurn` (pin positions), `linkTurn` (gates), `encTurn` (Extend and added notes). Each job reads the saved state when its turn comes. Never call one queue from inside itself: it would wait for itself for ever.
+- A new sheet or encounter scene whose first drawing fails is deleted again.
 
 ## Heights and climate
 Heights are in feet above the sea. The ocean is 0. The lowland base rises inland as 1500·(1 − e^(−miles/150)). Hills add 350–1,250 ft, and mountains add 2,000 ft at a range's edge, rising to +7,000 ft ten miles in. `snowlineAt(y)` is 7,000 ft at the origin and falls to sea level 1,150 miles north, so snow in the far north is cold lowland and snow elsewhere is high ground. Seasons (`seasonState`) combine the calendar date with warmth from latitude and height. Day length uses latitude 45° at the origin, +25° per 1,150 mi north.
@@ -34,13 +40,25 @@ Heights are in feet above the sea. The ocean is 0. The lowland base rises inland
 ## Sheets
 Picked hexes plus a 3-mile margin, at 150 px per mile, capped near 16,000 px (WebGL's texture limit is 16,384). Trees are drawn side-on (storybook), so crowns stand north of their ground. Creeks, rivers and roads are drawn as overlays below the fog, so players see them only where explored. Bump `RENDER_VERSION` in `main.mjs` whenever the sheet image would change, or existing sheets won't redraw.
 
+**Gates** (`gatesOf` in `rules.mjs`): one stretch of a sheet's edge leads to one sheet, the neighbour sharing the most ground, and no point lies in two gates. Nothing is ever set down inside a gate strip (`clearOfGates`): Foundry would send it on.
+
+**The party token:** one marker on the World Map, one party token on every sheet covering the spot. The party token that moved is where the party is, and any double is deleted. Through a gate Foundry puts the token on the new sheet first and removes the old one a moment later, so `markerFollow` waits (`gateDone`) before it touches the other sheets. A marker off every sheet takes the party tokens off the sheets; the characters' own tokens stay.
+
+**What the GM sets by hand stays:** a pin's name and "players know it" reach its journal when the pin is made and when `applySheet` brings a change of them, never on a redraw. Renaming a sheet renames its World Map pin, journal and gates; deleting it removes them, but a journal the GM has written in stays.
+
+**Exploration** is one image per account and scene, so carrying it round is a round trip: a cell counts as seen when its centre is, and is painted as whole pixels. Anything looser grows a little on every carry (`tools/test/explore.js`).
+
 ## Encounter maps
 - **Input:** `encounterInput` builds a survey slice 1.5 mi around the spot, plus the world's seed, paint, lines and pins. `planEncounter` reads terrain with the same warp the sheet uses, adds close-range raggedness, and uses bicubic heights (bilinear left visible creases in the shading).
 - **What you see is what you get:** at creation the module reads the sheet *picture* around the spot into a crown mask (`sheetCover`), so trees grow where the sheet shows crowns, even where the land grid says rough ground or snow. Lines aren't in the picture, so a click within 300 ft of a creek, river or road snaps to that line (`nearestWater` uses `lineCourse`, the exact course the sheet draws). The dialog compares the picture's ground mix around the cursor with nearby map centres (`groundAt`).
 - **Lines:** use the sheet's `lineCourse` plus only a gentle extra meander and Chaikin rounding. Keep line points by segment-to-box distance, not point distance.
 - **A river from the notes** (0.13.0; Rhea asked for one 2026-11-09 and chose this look from samples 2026-11-12): "a river" (with "small", "big", a place and "running …") makes a `river` line across the map, deep and flowing in its channel, where "a stream" stays a shallow `creek`. `riverCourse` finds its way along the low ground (a cheapest path over cross-sections, cost = the ground's height plus a price on sharp turns and on straying from the named spot; with no direction, the axis whose path lies lowest) and adds meander loops about twelve widths long of wandering size. `riverAt` gives every river line, including one drawn on the World Map, its depth: the width swells and pinches along the length, and at a bend the deep line moves to the outside bank while the inside shelves into a shallow bar. A narrow run can have no deep square at all, which reads as a ford. Rivers stay open in winter; still water freezes.
 - **A campsite's fire** (0.14.0; Rhea, 2026-11-15, from the live test: a camp can have no fire or a dead one): the notes say it, "a campsite with a cold fire" (also dead, burnt-out, extinguished, "a cold campsite") or "a campsite, no fire" (also unlit, fireless); a lit fire is the default ("roaring", "burning" are read as lit). `parseNotes` joins the fire phrase to its campsite before it splits the notes (the split would make "with a cold fire" a feature of its own) and sets `fire` to `lit`, `cold` or `none`; it is kept on the stored feature and reaches `feats.camps`. `campsite()` draws a lit fire with embers, a cold one as grey ash, charred sticks and a half-burnt log inside the same stone ring, and none as no pit at all; the bedrolls and the log seat stay in the same places for all three (the draws are kept in step). Only a lit fire gets an AmbientLight.
-- **Trees:** species come from `speciesAt`, which is altitude-aware. Trees added by the Tree cover slider where the land names no species copy the nearest real tree's species.
+- **Notes** (`parseNotes`): a phrase is cut where it names two things ("a campsite near a pond"); a phrase that only says where belongs to the thing before it ("a lake, in the north"); the direction something faces or runs is taken out before its place is read; a number counts only the thing it stands before. What isn't understood is handed back, never dropped.
+- **Water** the survey or the paint shows (`T.water`) is real water: wading for about the first 20 ft, deep past about 40.
+- **Built features** step off water to the nearest dry spot and the spot is kept with the feature (`at`), so Extend doesn't find them a new one; water added there later moves them again. With no dry ground they stay put, marked `wet`, and the GM is told.
+- **`GENERATOR`** in main.mjs: raise it when the same spot would be laid out differently. A map keeps the number it was drawn by; `readEncounterMap` marks an older one `stale`, and Extend's window says the whole map is drawn afresh.
+- **Trees:** none grow where the land's own chance is nil (snow, crag, bad ground, water), whatever the slider. Species come from `speciesAt`, which is altitude-aware. Trees added by the Tree cover slider where the land names no species copy the nearest real tree's species.
 - **Sliders** (−1..1, 0 = the land as it is):
   - `trees`.
   - `brush`, shown as "Rough going": undergrowth, plus drifts, mud, scree or stones by terrain, through `goingF`.
@@ -56,13 +74,13 @@ Picked hexes plus a 3-mile margin, at 150 px per mile, capped near 16,000 px (We
   - Feature walls for stones, outcrops, ruins and caves.
   - Difficult terrain as PF2e `modifyMovementCost` regions with **walk and travel** set. PF2e tokens use travel outside combat.
   - Campfire lights.
-  - Darkness follows the world clock (active GM, `updateWorldTime`).
-- **Party placement:** `placeMembers` skips difficult squares, other members' spacing, and any square already holding a token.
+  - Darkness follows the world clock (active GM, `updateWorldTime`) until the GM sets it by hand; it follows again once they put it back near the clock's value.
+- **Party placement:** `partySpots` gives each member open ground as near the start as it can: no wall, trunk or rock through the space, by the token's size, nobody there. Slow ground is used only when open ground runs out, deep water never. The GM is told when some don't fit.
 - **Tools:** the left-bar group "Lythara Maps" holds Pick Hexes, Fight Here (centred on the party; places them at the edge they came in by, from `heading`), Encounter Map Here (any spot), Extend, Back to the overland, and the Survey Sheet window. If an encounter map already covers a spot, the dialog offers to reuse it.
 
 ## Reading a map from another module
 `api.readEncounterMap(scene)` (GM only; `null` if the scene isn't an encounter map) gives other modules what is on a map as plain data, so nothing outside this module has to know how maps are generated. `readPlan` in `encounter.mjs` does the work and is pure; `tools/test/read.js` checks it on every known spot.
-- **Fields:** `schema` (a reader refuses a number it doesn't know; bump it whenever a field changes meaning), `rev`, `cols`, `rows`, `sqFt`, `pxPerSq`, `originPx`, `world` (`x`, `y`, `from`), `when` (`yearFrac`, `drawnFor`), `tune`, `features`, `notes`, `unknown`, `terrainCodes`, `grids`, `things`, `lines`, `entry`.
+- **Fields:** `schema` (a reader refuses a number it doesn't know; bump it whenever a field changes meaning), `rev`, `stale` (since 0.16.0: drawn by an older generator, so this read can differ from the picture, walls and regions until the map is drawn again), `cols`, `rows`, `sqFt`, `pxPerSq`, `originPx`, `world` (`x`, `y`, `from`), `when` (`yearFrac`, `drawnFor`), `tune`, `features`, `notes`, `unknown`, `terrainCodes`, `grids`, `things`, `lines`, `entry`.
 - **`grids`** hold one number per square, row by row (`j * cols + i`): `terrain` (a code from `terrainCodes`), `cost` (0 plain, 1 difficult, 2 greater; the same `squareCosts` the regions are made from), `elev` (feet), and the shares 0..1 of 25 samples `water`, `canopy` (crowns of living trees) and `brush` (undergrowth, or climbing over a fallen tree or big boulder).
 - **`things`** give squares as `at: [i, j]`: `trees` (`trunk`, `kind`, `dead`, `sight`: `open` no wall, `limited`, `blocks`, and `cover`: `none`, `lesser`, `standard`), `rocks` (2.5 ft and over; `climb` when they count as difficult), `logs`, `fallen`, `stones`, `ruins` (`from`, `to`), `outcrops`, `camps` (`fire`: `lit`, `cold` or `none`, since 0.14.0; a reader that ignores it still sees every camp), `caves`, `placed` (features from the notes where they ended up). `lines` give `kind` and the squares crossed in order. **No line names, line ids or pins**, so nothing named leaves this module this way; `features` and `notes` are the GM's own text from the scene flag.
 - **It uses the stored `yearFrac`, not today's date,** so the read matches the picture. Season changes nothing positional anyway.
@@ -99,6 +117,7 @@ Picked hexes plus a 3-mile margin, at 150 px per mile, capped near 16,000 px (We
 
 ## Testing
 - **Local:** `tools/test/` (see its README) renders encounter maps in headless Chromium from sheet exports kept in the git-ignored `tools/test/data/`. Check every terrain, season, and each slider at both ends, at full view and close up. `node tools/test/read.js` checks the map read on every known spot.
+- **With no private data or browser:** `node tools/test/unit.mjs` (notes, Extend, gates, water, placement, on a made-up world) and `node tools/test/party.mjs` (party token, pins, gates, sheets and darkness, on a small stand-in for Foundry). `node tools/test/explore.js` carries exploration round in Chromium.
 - **In Foundry, after installing:** use the real buttons and clicks. Check as GM and as a player in a second tab, run an ordinary build as a regression test, and check land parity after land changes.
 
 ## Releasing

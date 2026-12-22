@@ -55,7 +55,7 @@ There is no High finding. Nothing found loses saved world data by itself, and th
 
 ### SS-1 (Medium): pasted paint data with a row that has no colon is saved, and then no sheet or encounter map can be drawn
 
-- **Status:** open.
+- **Status:** fixed in 0.16.0 (`cleanPaint` checks every row).
 - **Where:** `scripts/main.mjs:43-47` (`cleanPaint`), `scripts/main.mjs:376-383` (`applySheet` saves, then draws), `scripts/land.mjs:46-56` (`decodePaint`), `scripts/encounter.mjs:98` (`planEncounter` builds the same land).
 - **What is wrong:** `cleanPaint` only checks that the text is made of digits and `: * , ; -`. `decodePaint` then splits each row on `:` and calls `runs.split(",")`; a row with no colon (for example `5` or `3:1*2*2;7`) makes `runs` undefined and throws `TypeError: Cannot read properties of undefined (reading 'split')`. `applySheet` saves the world data at line 381 before it draws anything.
 - **Why it matters:** one damaged paste leaves bad paint in the world setting. From then on every sheet redraw and every new encounter map throws that TypeError (both build land from the same paint) until good data is pasted over it. The message the GM sees names no cause.
@@ -64,7 +64,7 @@ There is no High finding. Nothing found loses saved world data by itself, and th
 
 ### SS-2 (Medium): the notes reader gets ordinary phrases wrong
 
-- **Status:** open.
+- **Status:** fixed in 0.16.0 (`tools/test/unit.mjs`).
 - **Where:** `scripts/encounter.mjs:46-88` (`FEATURES`, `PLACE_WORDS`, `parseNotes`); the dialog's hint text is at `scripts/main.mjs:530-531`.
 - **What is wrong:** five things, each shown by running `parseNotes`:
   1. **One feature per phrase, picked by list order, not by the words.** `Object.keys(FEATURES).find(...)` at line 77 takes the first kind in the table that matches anywhere in the phrase. "a camp by the lake" builds only a lake. "a fallen tree across the creek" builds only a stream. "a dead tree stand near the cave" builds only dead trees. The second feature is dropped without a word in `unknown`.
@@ -78,7 +78,7 @@ There is no High finding. Nothing found loses saved world data by itself, and th
 
 ### SS-3 (Medium): three of the four encounter drawing styles crash, and the default style is one of them
 
-- **Status:** open.
+- **Status:** fixed in 0.16.0 (the old styles are gone).
 - **Where:** `scripts/encounter.mjs:427-439` (`ENC_STYLES`: story, painted, tactical), `:440-535` (the old body of `drawEncounter`), `:486` (the line that throws), `:536-584` (`blob`, `conifer`, `traceZero`, used only by the old body).
 - **What is wrong:** line 486 uses `sea` and `snowAt`, which exist only inside `drawReal` (lines 620 and 645). Any map with a flower tuft throws `ReferenceError: sea is not defined` in the three older styles. `drawEncounter`'s default is `styleName = "story"` (line 440), so a call without a style crashes on open ground. The module itself always passes `"real"` (`scripts/main.mjs:777`), which returns early at line 441, so play is not affected.
 - **Why it matters:** about 160 lines that cannot work sit in the largest file, `ENC_STYLES` is exported as if the styles were usable, and `tools/test/render.js` passes a job's `style` straight through, so a test job without `style: "real"` fails for a reason that has nothing to do with the change under test.
@@ -105,7 +105,7 @@ There is no High finding. Nothing found loses saved world data by itself, and th
 
 ### SS-6 (Medium): the tests need a browser and private data, cover no pure logic by themselves, and never read a creek or a road
 
-- **Status:** open.
+- **Status:** partly fixed in 0.16.0: `unit.mjs`, `party.mjs` and `explore.js` need no private data; `read.js` still wants a browser and the exports.
 - **Where:** `tools/test/read.js`, `tools/test/render.js`, `tools/test/find.js`, `tools/test/page.html`, `tools/test/README.md`.
 - **What is wrong:**
   1. `read.js` launches Chromium, but everything it checks (`planEncounter`, `readPlan`, `squareCosts`) is pure and runs in plain Node. In this review's sandbox Playwright was present with no browser installed, so the repo's own test could not run at all; the same checks, copied into a 20-line Node script, passed on all 10 spots.
@@ -137,7 +137,7 @@ There is no High finding. Nothing found loses saved world data by itself, and th
 
 ### SS-9 (Low): a failed draw leaves an empty scene behind
 
-- **Status:** open.
+- **Status:** fixed in 0.16.0.
 - **Where:** `scripts/main.mjs:131-137` (`createSheet`: `Scene.create`, then `renderSheet`), `scripts/main.mjs:871-874` (`createEncounter`: `Scene.create`, then `drawEncounterScene`).
 - **What is wrong:** if the draw or the upload throws (no upload permission, a full disk, the SS-1 paint error), the scene made a moment earlier stays, with no picture. For a sheet, the name check at line 130 then refuses a second try: "There is already a sheet called …".
 - **Suggested fix:** wrap the steps after `Scene.create` in `try`/`catch`, delete the new scene on failure, and rethrow.
@@ -161,7 +161,7 @@ There is no High finding. Nothing found loses saved world data by itself, and th
 
 ### SS-12 (Low): party placement does not see trunks, boulders, standing stones or cave rock
 
-- **Status:** open.
+- **Status:** fixed in 0.16.0 (`partySpots`; the GM is told who didn't fit).
 - **Where:** `scripts/main.mjs:951-967` (`placeMembers`).
 - **What is wrong:** the "blocked" set at line 954 is built only from the module's difficult-terrain regions, plus squares that hold a token. A square that holds a thick trunk's wall ring, a big boulder, a standing stone or the cave's rock is treated as free. And when fewer than `actors.length` spots are found within 12 rings (dense undergrowth all round), the rest are left off with no message; the caller reports "party placed" for any count above zero (`:567`).
 - **Suggested fix:** build the blocked set from `readPlan(plan).things` (trees with a wall, rocks, stones, outcrops, caves) or from the walls on the scene; and return and report "placed 3 of 4".
@@ -169,7 +169,7 @@ There is no High finding. Nothing found loses saved world data by itself, and th
 
 ### SS-13 (Low): the "already running" guard has gaps
 
-- **Status:** open.
+- **Status:** fixed in 0.16.0 (`exclusive`, `askOnce` and the queues).
 - **Where:** `scripts/main.mjs:539-545` (`encHandler`), `:554-573` (`runEncounter` sets `busy` only after the dialog), `:977-986` (`askExtend`), `:987-992` (`askReturn`), `:177-193` (`linkSheets`), `:840-848` (`addEncounterNotes`).
 - **What is wrong:** `busy` is checked on click but set only once the dialog is answered, so two clicks open two dialogs and two builds can run at once; the first to finish clears `busy` under the second. Extend, Back to the overland, Link sheets and `addEncounterNotes` have no guard at all. `linkSheets` deletes every gate first and then rebuilds with three writes per gate; two runs at once, or one that fails midway, leave doubled or missing gates.
 - **Suggested fix:** one small "run exclusively" helper (set `busy` before the first `await`, clear in `finally`) used by every long action, with the dialog inside it.
@@ -177,7 +177,7 @@ There is no High finding. Nothing found loses saved world data by itself, and th
 
 ### SS-14 (Low): the navigation-bar setting runs its tidy-up on every client
 
-- **Status:** open.
+- **Status:** fixed in 0.16.0.
 - **Where:** `scripts/main.mjs:972` (`onChange: () => organizeSheets().catch(() => {})`), `:151-156` (`organizeSheets` has no GM check).
 - **What is wrong:** a world setting's `onChange` fires on every connected client. Each player's client tries to move scenes, is refused by Foundry, and the error is swallowed; with two GMs online both do the work.
 - **Suggested fix:** `if (!isActiveGM()) return;` at the top of the handler, and a GM check in `organizeSheets` like its siblings.
@@ -185,7 +185,7 @@ There is no High finding. Nothing found loses saved world data by itself, and th
 
 ### SS-15 (Low): dragging a pin
 
-- **Status:** open.
+- **Status:** fixed in 0.16.0; a moved village still waits for "Redraw all sheets", and the GM is told so.
 - **Where:** `scripts/main.mjs:359-366` (the `updateNote` hook).
 - **What is wrong:** (a) the handler is `async` with no `catch`, so a failure is an unhandled rejection with no message. (b) Villages shape the land (`renderKey` includes them at `:313-314`), but a dragged village pin only moves pins; the land under it stays as drawn until the next redraw. (c) It reads the world, changes one pin and saves; two drags close together each start from the same copy and the second save drops the first pin's move.
 - **Suggested fix:** wrap in `try`/`catch` with a console warning; when the moved pin is a village, redraw the sheets it touches (or tell the GM to); run pin saves one after another through a small queue.
@@ -193,7 +193,7 @@ There is no High finding. Nothing found loses saved world data by itself, and th
 
 ### SS-16 (Low): flowers are drawn on snow and in deep winter
 
-- **Status:** open.
+- **Status:** fixed in 0.16.0.
 - **Where:** `scripts/encounter.mjs:789` (the flower branch in `drawReal`); compare ferns at `:780-781` (`fernAt` tests snow and dormancy) and the old style's flower line at `:486`.
 - **What is wrong:** the flower branch has no season or snow test, so the three flower colours are dotted over open ground all year.
 - **Suggested fix:** the same test the old line had: skip when `sea.dormant` is high or `snowAt(...)` is above about .3.
@@ -225,7 +225,7 @@ There is no High finding. Nothing found loses saved world data by itself, and th
 
 ### SS-20 (Low): exploration: two writers can overwrite each other's store
 
-- **Status:** open.
+- **Status:** fixed in 0.16.0 (one writer at a time in this browser; errors reach the console).
 - **Where:** `scripts/explore.mjs:54-77` (`harvestScene`), `:80-107` (`restoreScene`), `scripts/main.mjs:1027` (the two-minute timer, `.catch(() => {})`), `:142` (`createSheet` runs a sync and a restore).
 - **What is wrong:** both functions read the `explored` setting, work through several `await`s (image decodes, database reads), then save the whole setting. If the timer's read and a manual "Carry exploration everywhere" (or a new sheet) overlap, the later save can drop the other's chunks or timestamps. The loss mends itself the next time that player's record is saved, because a record holds everything seen so far. Separately, the timer swallows every error, so a read that fails forever is never noticed. Smaller: the inner loop marks each cell about ten times (a 4096-pixel record at sheet scale has many pixels per cell); measured at about 0.25 s for a half-explored record in Node, which is fine but easy to cut.
 - **Suggested fix:** run the exploration functions one at a time through a shared promise chain; log the timer's errors with `console.warn`; loop over cells and sample the image instead of looping over pixels.
@@ -253,7 +253,7 @@ There is no High finding. Nothing found loses saved world data by itself, and th
 
 ### SS-23 (Low): dead code and leftovers
 
-- **Status:** open.
+- **Status:** partly fixed in 0.16.0: the old encounter styles and their helpers are gone.
 - **Where and what:**
   - `scripts/encounter.mjs:861` (`jitter`) and `:956-961` (`willowStrands`): never called.
   - `scripts/main.mjs:163` (`SIDES`) and `:437` (`GROUND_NAMES`): never used.
@@ -330,6 +330,22 @@ There is no High finding. Nothing found loses saved world data by itself, and th
   2. `scripts/main.mjs:12` allows sheets up to 16,000 pixels a side, and `docs/DEVELOPING.md:35` gives WebGL's limit as 16,384. That limit is the best case; a player's older or built-in graphics may stop at 8,192 or 4,096. Worth one check on the weakest machine at the table with the largest sheet.
   3. `scripts/main.mjs:274` calls `target.pullUsers?.(owners)`. The `?.` means that if the method is absent in this Foundry version, players are quietly not pulled to the new sheet.
   4. `scripts/main.mjs:894-901` shifts tokens, notes, drawings, lights, sounds, tiles and regions when a map grows. Anything another module adds as its own embedded kind, and scene-level data such as a starting view position, is not shifted.
+
+## Found by the bug check of 2026-12-22, all fixed in 0.16.0
+
+Found by running the generator over many spots and the party, pin and gate code on a stand-in for Foundry. Each has a check in `tools/test/`.
+
+- **SS-31:** water the survey or the paint shows was drawn as dry, flat grass on an encounter map, with no cost.
+- **SS-32:** Extend moved a stream asked for in the notes, turned a cave with no direction, and changed the kind of trees the Tree cover slider had added.
+- **SS-33:** a gate, a drag of several tokens at once, or a marker dropped off every sheet could leave two party tokens, two markers, or a token left behind.
+- **SS-34:** where three sheets meet, one stretch of edge had two gates; linking twice at once failed.
+- **SS-35:** exploration grew a little every time it was carried round, and never stopped.
+- **SS-36:** a redraw hid a pin again that the GM had revealed in Foundry, and the clock undid darkness set by hand.
+- **SS-37:** back to the overland could go to another sheet than the fight started from.
+- **SS-38:** renaming or deleting a sheet left its World Map pin and journal as they were.
+- **SS-39:** trees could be set to grow on open snow, crag and water with the Tree cover slider.
+
+Open from the same check: an Extend that fails after its pictures are uploaded can leave the map half changed (rare).
 
 ## What was checked
 
