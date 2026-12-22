@@ -11,7 +11,9 @@ export const STYLE = { hills: "contours", water: "depth", peaks: "none" };
    peaks also: "none". water also: "ripples" (shore lines echoing out), "depth" (bands darkening offshore), "hatch" (ink hatching along the shore), "paper" (bare paper with an inked edge and ripples).
    Heights are real feet above the sea (HEIGHTS in land.mjs); contour values read from them. */
 const STORY_HOLLOW = .41, STORY_RIDGE = .64;
-export function makeStory(land) {
+/** `close` is given by an encounter map, where a tree stands on real ground and not in a quarter-mile cell: { water(x, y): feet to the nearest
+    creek or river, open(x, y): open ground within a birch's seed reach }. Without it (a sheet) the rules speak in cells. */
+export function makeStory(land, close = null) {
   const { tAt, elevAt, riseAt, reliefAt } = land, creekPts = land.waterPoints, seed = land.s, GW = land.gw, GH = land.gh, i0 = land.i0, j1 = land.j1;
   const P = { oak: ["#616531", "#717436", "#535a2d", "#6a6e33"], old: ["#3c4324", "#474e2d", "#303623"], beech: ["#94993f", "#838a41", "#a8ad48"], birch: ["#b0b54e", "#a8ad48", "#bdbf5a"], hemlock: ["#2f4232", "#36493a", "#2a3b2e"], pine: ["#465a2e", "#506433", "#3e5230"], willow: ["#8d9a58", "#7c8e55", "#9aa562"] };
   const style = { ...STYLE, ...(land.style ?? {}) };
@@ -39,6 +41,7 @@ export function makeStory(land) {
     return base;
   }
   function speciesLow(x, y, t) {
+    if (close && t !== 4 && t !== 6) return speciesClose(x, y, t);
     const k = Math.round(x * 97), m = Math.round(y * 97), h = hash(k, m, 31), h2 = hash(k, m, 32), h3 = hash(k, m, 33), pick = (kind, pal) => ({ kind, col: P[pal || kind][(h3 * P[pal || kind].length) | 0] });
     if (t === 4) { if (h < .25) return null; return h < .78 ? pick("willow") : pick("birch"); }
     if (open(t)) { if (isEdge(x, y) && h < .1) return pick("birch"); if (creekDist(x, y) < .2 && h < .18) return pick("willow"); if (t === 1 && h < .012) return pick("oakS", "oak"); return null; }
@@ -54,6 +57,25 @@ export function makeStory(land) {
     if (t === 3) { if (beechy > .52) return h < .8 ? pick("beech") : pick("oak"); return h < .75 ? pick("oak") : pick("beech"); }
     if (h < (Math.hypot(x, y) < 8 ? .42 : .22)) return pick("birch");
     return h < .72 ? pick("oakS", "oak") : pick("beechS", "beech");
+  }
+  /* the same woods up close, by what was measured in them (logs of the cartography study, December 2026): willow only along the water's own
+     strip (30 to 65 ft; two studies' abstracts), birch where open ground is near or in a stand coming back after cutting (1 to 5 acres), oak
+     first on dry ridges with a few pines, beech a small share of the tall trees outside its own patches (it is mostly in the thin growth
+     below: thinAt in encounter.mjs) */
+  function speciesClose(x, y, t) {
+    const k = Math.round(x * 5280), m = Math.round(y * 5280), h = hash(k, m, 31), h2 = hash(k, m, 32), h3 = hash(k, m, 33), pick = (kind, pal) => ({ kind, col: P[pal || kind][(h3 * P[pal || kind].length) | 0] });
+    const bank = close.water(x, y) < 55;
+    if (open(t)) return bank && h < .7 ? pick("willow") : close.woods(x, y) && h < .5 ? pick("birch") : h < .8 ? pick("oakS", "oak") : pick("beechS", "beech");
+    if (!forest(t)) return null;
+    if (bank && h < .7) return pick("willow");
+    const e = reliefAt(x, y), beechy = fbm(x / 3.2, y / 3.2, 2, s0 + 61) > .52, cut = t === 2 && fbm(x / .07, y / .07, 2, s0 + 63) > (Math.hypot(x, y) < 8 ? .56 : .68);
+    if (e < STORY_HOLLOW && t === 3) return h < .72 ? pick("hemlock") : pick("dark", "old");
+    if (e < STORY_HOLLOW - .05 && h < .25) return pick("hemlock");
+    if (cut) return h < .7 ? pick("birch") : pick("oakS", "oak");
+    if (close.open(x, y) && h < .3) return pick("birch");
+    if (e > STORY_RIDGE) return h < .12 ? pick("pine") : t === 3 ? pick("oak") : pick("oakS", "oak");
+    if (t === 3) return h < (beechy ? .35 : .08) ? pick("beech") : h2 < .25 ? pick("dark", "old") : pick("oak");
+    return h < .03 ? pick("birch") : h < (beechy ? .35 : .12) ? pick("beechS", "beech") : pick("oakS", "oak");
   }
   let LW = 1;
   const shadeCol = (col, a) => { const n = parseInt(col.slice(1), 16), q = v => Math.max(0, Math.min(255, Math.round(v + a))); return "rgb(" + q(n >> 16) + "," + q(n >> 8 & 255) + "," + q(n & 255) + ")"; };

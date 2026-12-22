@@ -137,7 +137,9 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
   const x0 = cx - wmi / 2, y1 = cy + hmi / 2;
   /* land a mile around the map, so edges and lines have context */
   const slice = makeSliceReader(data.slice), land = buildLand({ seed: data.seed, frame: { x0: x0 - 1, x1: x0 + wmi + 1, y0: y1 - hmi - 1, y1: y1 + 1 }, slice, paint: data.paint, lines: data.lines, pins: data.pins });
-  const story = makeStory(land), s = land.s;
+  const story = makeStory(land, { water: (x, y) => { const p = L(x, y); return Math.min(1e9, ...water.map(l => lineDist(l, p.u, p.v))); },
+    open: (x, y) => around(x, y, 160, t => t === T.fields || t === T.rough || t === T.hills), woods: (x, y) => around(x, y, 60, t => t === T.woods || t === T.old) }), s = land.s;
+  const around = (x, y, ft, ok) => { for (let k = 0; k < 6; k++) if (ok(terrainAt(x + ft / FT_PER_MI * Math.cos(k * Math.PI / 3), y + ft / FT_PER_MI * Math.sin(k * Math.PI / 3)))) return true; return false; };
   const W = (u, v) => ({ x: x0 + u / FT_PER_MI, y: y1 - v / FT_PER_MI });       /* local feet -> world miles */
   const L = (x, y) => ({ u: (x - x0) * FT_PER_MI, v: (y1 - y) * FT_PER_MI });     /* world miles -> local feet */
   const T_ = land.terrain, E = land.elev, GW = land.gw, GH = land.gh, inv = 1 / CELL;
@@ -329,6 +331,8 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
     ?? (r4 < .7 ? { kind: "pine", col: PAL.pine[(r4 * 4 | 0) % 3] } : { kind: "hemlock", col: PAL.hemlock[(r4 * 7 | 0) % 3] });   /* the high tree line is evergreen */
   const speciesHere = (wx, wy, t) => { let sp = story.speciesAt(wx, wy, t); for (let k = 1; !sp && forest(t) && k < 6; k++) sp = story.speciesAt(wx + k * .004, wy - k * .003, t); return sp; };
   const treeChance = t => t === T.old ? .72 : t === T.woods ? .78 : t === T.damp ? .5 : t === T.rough ? .035 : t === T.hills ? .05 : t === T.fields ? .006 : 0;
+  /* a strip of trees, mostly willow, stands along running water in open country too */
+  const chanceAt = (wx, wy, t) => { if (t !== T.fields && t !== T.rough || !water.length) return treeChance(t); const p = L(wx, wy); return water.some(l => lineDist(l, p.u, p.v) < 45) ? .35 : treeChance(t); };
   const coverNear = (wx, wy) => { const fx = wx * FT_PER_MI, fy = wy * FT_PER_MI; return coverAt(wx + (fbm(fx / 40, fy / 40, 2, s + 531) - .5) * .004, wy + (fbm(fx / 40, fy / 40, 2, s + 533) - .5) * .004); };
   function edgeTree(wx, wy, u, v, r3, r4, gx, gy, t, cv) {
     const lush = Math.max(0, -(tune.decay ?? 0)), cold = t === T.snow || t === T.crag || t === T.bad;
@@ -338,7 +342,7 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
     if (!clearOf(u, v, Math.max(2, tr * 2)) || inF(OPEN_FEATS, u, v, 1.1 + R / 22)) return;
     const dz0 = tune.decay ?? 0, dead = hash(gx, gy, s + 517) < (dz0 >= 0 ? .02 + dz0 * .7 : .02 * (1 + dz0)) || inF(["dead"], u, v) && hash(gx, gy, s + 523) < .85;
     const j = (hash(gx, gy, s + 519) - .5) * .16, ever = EVERGREEN.has(sp.kind);
-    feats.trees.push({ u, v, R, trunk: tr * (.8 + r4 * .5), kind: sp.kind, col: sp.col, seed: r3 * 997 + r4, dead, leaf: ever ? 1 : leafAt(season, j), aut: ever ? 0 : autAt(season, j), hue: (hash(gx, gy, s + 521) * 4) | 0, edge: true });
+    feats.trees.push({ u, v, R, trunk: tr * (.8 + r4 * .5), kind: sp.kind, col: sp.col, r4, seed: r3 * 997 + r4, dead, leaf: ever ? 1 : leafAt(season, j), aut: ever ? 0 : autAt(season, j), hue: (hash(gx, gy, s + 521) * 4) | 0, edge: true });
   }
   /* trees: one chance per 18-ft square of the world */
   lattice(18, 501, (wx, wy, u, v, r3, r4, gx, gy) => {
@@ -346,7 +350,7 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
     /* the sheet draws crowns here though the ground isn't forest: a ragged tree line, trees standing in rough ground or snow */
     const cv = forest(t) || t === T.water ? 0 : coverNear(wx, wy);
     if (cv > .35) return edgeTree(wx, wy, u, v, r3, r4, gx, gy, t, cv);
-    const p0 = treeChance(t);
+    const p0 = chanceAt(wx, wy, t);
     const lush = Math.max(0, -(tune.decay ?? 0)), p = !p0 ? 0 /* no tree grows here, whatever the slider: snow, crag, bad ground, open water */ : nudge(p0, tune.trees, t === T.fields || t === T.rough || t === T.hills ? .25 : 0) * (1 + lush * (forest(t) ? .12 : .8));
     if (r3 >= p) {   /* thinned woods: about half the trees taken out leave a stump */
       if (forest(t) && r3 < p0 && hash(gx, gy, s + 527) < .5 && clearOf(u, v, 3)) (feats.stumps ??= []).push({ u, v, r: 1 + r4 * 1.1, seed: r4 });
@@ -356,12 +360,12 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
     if (!sp) sp = { kind: t === T.damp ? "willow" : "oakS", col: (t === T.damp ? PAL.willow : PAL.oak)[(r4 * 3) | 0] };
     const [rMin, rMax, tr] = SPECIES[sp.kind] ?? SPECIES.oak, R = (rMin + (rMax - rMin) * r4) * (forest(t) ? 1.02 : .8) * (1 + lush * .22);   /* lush: fuller crowns */
     if (!clearOf(u, v, Math.max(2, tr * 2)) || inF(OPEN_FEATS, u, v, 1.1 + R / 22)) return;   /* crowns stay out of open features */
-    const dz0 = tune.decay ?? 0, snag = forest(t) ? (t === T.old ? .035 : .015) : 0;   /* the land as it is keeps a few natural snags; healthy clears them */
+    const dz0 = tune.decay ?? 0, snag = forest(t) ? SNAGS : 0;   /* the land as it is keeps its natural standing dead; healthy clears them */
     const dead = hash(gx, gy, s + 517) < (dz0 >= 0 ? snag + dz0 * .7 : snag * (1 + dz0)) || inF(["dead"], u, v) && hash(gx, gy, s + 523) < .85;   /* decay kills trees outright */
     /* each tree keeps its own timing, a little ahead or behind its neighbours */
     const j = (hash(gx, gy, s + 519) - .5) * .16, ever = EVERGREEN.has(sp.kind);
     const leaf = ever ? 1 : leafAt(season, j), aut = ever ? 0 : autAt(season, j), hue = (hash(gx, gy, s + 521) * 4) | 0;
-    feats.trees.push({ u, v, R, trunk: tr * (.8 + r4 * .5), kind: sp.kind, col: sp.col, seed: r3 * 997 + r4, dead, leaf, aut, hue, stray, r4, j, gx, gy });
+    feats.trees.push({ u, v, R, trunk: tr * (.8 + r4 * .5), kind: sp.kind, col: sp.col, seed: r3 * 997 + r4, dead, leaf, aut, hue, stray, r4, j, gx, gy, t });
   });
   /* one area, one kind of wood: a tree the sliders added where the land names none is the same kind as the nearest real tree
      (within ~450 ft), so turning Tree cover up adds more of what grows there, never a different species */
@@ -370,7 +374,7 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
       const wx = (gx + hash(gx, gy, s + 501)) * S / FT_PER_MI, wy = (gy + hash(gx, gy, s + 502)) * S / FT_PER_MI, r3 = hash(gx, gy, s + 503), r4 = hash(gx, gy, s + 504), t = terrainAt(wx, wy);
       const cv = forest(t) || t === T.water ? 0 : coverNear(wx, wy);
       if (cv > .35) { if (r3 < .62 * Math.min(1, (cv - .35) / .45)) q = edgeSpecies(wx, wy, r4, t); }
-      else if (r3 < treeChance(t)) q = speciesHere(wx, wy, t);
+      else if (r3 < chanceAt(wx, wy, t)) q = speciesHere(wx, wy, t);
       if (q) q = { ...q, wx, wy }; seen.set(k, q); return q; };
     for (const t of feats.trees) { if (!t.stray) continue; let best = null, bd = 450 * 450; const { x: tx, y: ty } = W(t.u, t.v);
       for (let ring = 1; ring <= REACH && ((ring - 1) * S) ** 2 < bd; ring++) for (let a = -ring; a <= ring; a++) for (let b = -ring; b <= ring; b += Math.abs(a) === ring ? 1 : 2 * ring) {
@@ -378,6 +382,8 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
       if (best && best.kind !== t.kind) { const [a0, a1] = SPECIES[t.kind] ?? SPECIES.oak, [b0, b1, btr] = SPECIES[best.kind] ?? SPECIES.oak, k = t.R / ((a0 + (a1 - a0) * t.r4) || 1);
         t.R = (b0 + (b1 - b0) * t.r4) * k; t.trunk = btr * (.8 + t.r4 * .5); t.kind = best.kind; t.col = best.col;
         const ever = EVERGREEN.has(t.kind); t.leaf = ever ? 1 : leafAt(season, t.j); t.aut = ever ? 0 : autAt(season, t.j); } } }
+  /* trunks: the widest crowns stand on the thickest trunks, by the size curve of this kind of wood */
+  for (const t of feats.trees) t.trunk = trunkOf(t.edge ? T.woods : t.t, t.dead && t.t === T.old ? Math.max(t.r4, hash(t.gx, t.gy, s + 529)) : t.r4);
   /* undergrowth: patches where a slow noise runs high; denser on damp ground and at forest edges */
   lattice(6, 611, (wx, wy, u, v, r3) => {
     const t = terrainAt(wx, wy), fx = wx * FT_PER_MI, fy = wy * FT_PER_MI, n = fbm(fx / 34, fy / 34, 3, s + 613);
@@ -398,6 +404,15 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
       if (dry && !feats.trees.some(t => hit(t, t.trunk)) && !(feats.stumps ?? []).some(q => hit(q, q.r))) { feats.logs.push({ u, v, len, ang, w }); break; } }
   });
   const onLog = (u, v, r) => feats.logs.some(q => { const ca = Math.cos(q.ang), sa = Math.sin(q.ang), du = u - q.u, dv = v - q.v; return Math.abs(du * ca + dv * sa) < q.len / 2 + r && Math.abs(-du * sa + dv * ca) < q.w / 2 + r; });
+  /* the thin growth under the tall trees, most of a real wood's stems: young trees and old suppressed ones, 4 to 10 inches through. They give
+     no cover and stop nobody. One chance per 11-ft square. */
+  { const tall = feats.trees.slice();
+    lattice(11, 541, (wx, wy, u, v, r3, r4, gx, gy) => { const t = terrainAt(wx, wy), dz = tune.decay ?? 0; if (!forest(t) || r3 >= nudge(t === T.old ? .42 : .62, tune.trees, 0) || !clearOf(u, v, 2) || inF(OPEN_FEATS, u, v, 1.1) || onLog(u, v, .6)) return;
+      if (tall.some(q => (q.u - u) ** 2 + (q.v - v) ** 2 < 16)) return;
+      let sp = speciesHere(wx, wy, t); if (!sp) return; if (/^(oak|dark|beech)/.test(sp.kind)) sp = r4 * 7 % 1 < .45 ? { kind: "beechS", col: PAL.beech[(r4 * 3) | 0] } : { kind: "oakS", col: PAL.oak[(r4 * 4) | 0] };
+      const j = (hash(gx, gy, s + 547) - .5) * .16, ever = EVERGREEN.has(sp.kind), snag = SNAGS;
+      feats.trees.push({ u, v, R: 3 + r4 * 3.4, trunk: (4 + 6 * r4 ** 2) / 24, kind: sp.kind, col: sp.col, seed: r3 * 991 + r4, dead: hash(gx, gy, s + 551) < (dz >= 0 ? snag + dz * .7 : snag * (1 + dz)) || inF(["dead"], u, v) && hash(gx, gy, s + 553) < .85,
+        leaf: ever ? 1 : leafAt(season, j), aut: ever ? 0 : autAt(season, j), hue: (hash(gx, gy, s + 549) * 4) | 0, thin: true }); }); }
   /* stones and boulders on rough and hill ground, and a few on the creek bed */
   lattice(26, 801, (wx, wy, u, v, r3, r4) => {
     const t = terrainAt(wx, wy), wa = waterAt(u, v);
@@ -444,7 +459,13 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
 }
 
 /* trunk thickness in feet of radius: under THIN no wall; from THIN a wall that gives limited sight; from THICK a wall that blocks sight */
-export const TRUNK_THIN = .75, TRUNK_THICK = 1.6;
+export const TRUNK_THIN = .42, TRUNK_THICK = 1.6;
+/* Standing dead trees: 5 to 9 in a hundred, in young and old woods alike (counted in hemlock woods and in Indiana's forests). */
+const SNAGS = .06;
+/* How thick the tall trees' trunks are, in inches across, from the thinnest tenth to the thickest: real woods have many thin ones and few
+   giants (Rhea, 2026-12-22, old growth: "realistic, I think"). Old growth comes to about one 3-ft trunk an acre. */
+const GIRTH = { old: [[0, 10], [.5, 15], [.8, 21], [.95, 28], [.985, 36], [1, 44]], woods: [[0, 6], [.5, 11], [.8, 15], [.93, 21], [1, 28]] };
+const trunkOf = (t, q) => { const G = GIRTH[t === T.old || t === T.fields || t === T.rough ? "old" : "woods"]; let i = 1; while (i < G.length - 1 && q > G[i][0]) i++; const [a, x] = G[i - 1], [b, y] = G[i]; return (x + (y - x) * (q - a) / (b - a)) / 24; };
 /* Rhea, 2026-11-06: a trunk 3 ft across or more is something to hide behind, so standard cover; anything thinner is lesser cover at most.
    Under THIN there's no wall, so no cover. Visioner's own reckoning from the walls gave greater cover behind most trunks. */
 export const TRUNK_COVER = 1.5;
