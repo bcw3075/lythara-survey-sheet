@@ -18,7 +18,7 @@ export class Scene{constructor(d){this.id=rid();this.flags={};this.tokens=new Co
  async createEmbeddedDocuments(t,arr,o={}){await tick();const out=arr.map(d=>new Doc(t,this,d));for(const x of out){x.uuid=this.id+"."+x.id;this[KEY[t]].push(x)}for(const x of out)fire("create"+t,x,o,"gm");return out}
  async updateEmbeddedDocuments(t,arr,o={}){await tick();const hits=[];for(const{_id,...c}of arr){const d=this[KEY[t]].get(_id);if(!d)throw new Error(t+" "+_id+" does not exist");Object.assign(d,c);hits.push([d,c])}for(const[d,c]of hits)fire("update"+t,d,c,o,"gm");return hits.map(h=>h[0])}
  async delete(){const i=game.scenes.indexOf(this);if(i>=0)game.scenes.splice(i,1);log.push(`deleted ${this.name}`);fire('deleteScene',this,{},'gm')}
- async update(c){await tick();for(const k in c)if(!k.includes('.'))this[k]=c[k];else foundry.utils.setProperty(this,k,c[k]);fire('updateScene',this,c,{},'gm')}
+ async update(c,o={}){await tick();const full={};for(const k in c){foundry.utils.setProperty(this,k,c[k]);foundry.utils.setProperty(full,k,c[k])}fire('updateScene',this,full,o,'gm')}
  async deleteEmbeddedDocuments(t,ids){await tick();for(const i of ids){const k=this[KEY[t]].findIndex(d=>d.id===i);if(k<0)throw new Error(t+" "+i+" does not exist");this[KEY[t]].splice(k,1)}}
  async setFlag(s,k,v){await tick();(this.flags[s]??={})[k]=clone(v)}
  async activate(){for(const s of game.scenes)s.active=false;this.active=true;game.scenes.active=this}

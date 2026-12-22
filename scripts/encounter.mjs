@@ -71,7 +71,9 @@ const RUN_RE = new RegExp(`\\b(?:running|runs|flowing|flows)\\s+(?:from\\s+)?(?:
 const angleOf = d => Math.atan2(/south/.test(d) ? 1 : /north/.test(d) ? -1 : 0, /east/.test(d) ? 1 : /west/.test(d) ? -1 : 0);
 /* words that only say where, how big or which way: a phrase of nothing else belongs to the feature before it ("a lake, in the north") */
 const WHERE_ONLY = new RegExp(`^(?:(?:it|its|is|are|in|on|at|to|by|near|toward|towards|the|a|very|far|side|edge|corner|half|end|part|map|of|middle|cent(?:er|re)|top|bottom|upper|lower|left|right|small|little|tiny|large|big|huge|facing|opening|opens?|running|flowing|from|(?:${DIRW})(?:ern|wards?)?|n[ew]|s[ew])(?:[\\s-]+|$))+$`);
-const COUNT = { two: 2, "2": 2, "a pair of": 2, "a couple of": 2, three: 3, "3": 3, four: 4, "4": 4 }, COUNT_RE = /\b(two|three|four|2|3|4|a pair of|a couple of)\s/;
+const COUNT = { two: 2, "2": 2, "a pair of": 2, "a couple of": 2, three: 3, "3": 3, four: 4, "4": 4 }, COUNT_RE = /\b(two|three|four|2|3|4|a pair of|a couple of)\s+(.*)/;
+/* the number must stand just before the thing itself: "two small ponds", not "a camp for 4 people" or "a cave 3 squares wide" */
+const countOf = (t, kind) => { const m = t.match(COUNT_RE), at = m ? m[2].search(FEATURES[kind].words) : -1; return at >= 0 && m[2].slice(0, at).split(/\s+/).filter(Boolean).length <= 2 ? COUNT[m[1]] : 1; };
 /* a campsite's fire (Rhea, 2026-11-15, from the live test: Notion's camps can have none or a dead one): "lit" (the default),
    "cold" (a dead fire: grey ash and charred wood, no light) or "none" (no fire at all, only the camp) */
 const FIRE_NONE = /\b(?:no|without)\s+(?:a\s+)?(?:camp)?fire(?:\s?pit)?\b|\bunlit\b|\bfireless\b/;
@@ -102,7 +104,7 @@ export function parseNotes(text) {
     else if (run) ang = run[2] || run[3] ? Math.PI / 2 : 0;
     const size = /\bsmall\b|\blittle\b|\btiny\b/.test(part) ? .65 : /\bhuge\b|\bgiant\b|\bvast\b|\benormous\b/.test(part) && kind !== "fallen" ? 1.8 : /\blarge\b|\bbig\b|\bwide\b/.test(sizeText) ? 1.4 : 1;
     /* "two ponds" makes two; "three standing stones" or "two boulders" is still one group */
-    const many = ["stones", "boulders", "dead"].includes(kind) ? 1 : COUNT[part.match(COUNT_RE)?.[1]] ?? 1;
+    const many = ["stones", "boulders", "dead"].includes(kind) ? 1 : countOf(part, kind);
     /* "a campsite near a pond": with no place of its own, it goes where the thing it is near goes (built things then step off the water) */
     const hostPart = by && !place ? parts[n + 1]?.t.replace(FACE_RE, " ").replace(RUN_RE, " ") : null, hostPlace = hostPart && PLACE_WORDS.find(([re]) => re.test(hostPart));
     for (let q = 0; q < many; q++) {
@@ -274,14 +276,15 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
      so a map that grows doesn't find them a new one. With no dry ground at all they stay where they were asked for, marked `wet`. */
   const placedB = [];
   for (const f of FT) if (BUILT.includes(f.kind)) {
-    if (f.at) { const p = L(f.at.x, f.at.y); f.u = p.u; f.v = p.v; placedB.push(f); continue; }
     const crowd = (u, v) => placedB.some(g => Math.hypot(u - g.u, v - g.v) < (f.r + g.r) * .9 + 6);
     const wet = (u, v) => [[0, 0], ...[...Array(8)].map((_, k) => [Math.cos(k * .785) * f.r * .8, Math.sin(k * .785) * f.r * .8])].some(([a, b]) => waterAt(u + a, v + b) > -.35);
+    /* kept where it was put, unless water has come to that spot since (a lake added to the notes) */
+    if (f.at) { const p = L(f.at.x, f.at.y); if (f.at.wet || !wet(p.u, p.v)) { f.u = p.u; f.v = p.v; if (f.at.wet) f.wet = true; placedB.push(f); continue; } }
     const bad = (u, v) => crowd(u, v) || wet(u, v);
     if (bad(f.u, f.v)) { let to = null;
       for (let d = 15; d <= 400 && !to; d += 15) for (let k = 0; k < 12 && !to; k++) { const a = k / 12 * 6.283 + d * .1, u = f.u + Math.cos(a) * d, v = f.v + Math.sin(a) * d; if (u >= 10 && v >= 10 && u <= Wft - 10 && v <= Hft - 10 && !bad(u, v)) to = { u, v }; }
       if (to) { f.u = to.u; f.v = to.v; } else if (wet(f.u, f.v)) f.wet = true;
-      f.at = W(f.u, f.v); }
+      f.at = { ...W(f.u, f.v), ...(f.wet ? { wet: true } : {}) }; }
     placedB.push(f);
   }
   function roadAt(u, v) { let r = 1e9; const [a, b] = wob(u, v, 4, 90, 361); for (const l of roads) r = Math.min(r, lineDist(l, a, b)); return r; }

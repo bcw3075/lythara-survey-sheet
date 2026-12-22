@@ -32,20 +32,21 @@ export function cleanHexes(list) {
 
 /* ---------- gates ---------- */
 /* A strip half a mile wide along a sheet's edge, wherever another sheet runs on past that edge, and the strip on the other sheet where
-   an arrival lands. One stretch of edge leads to one sheet: where two sheets run on past the same stretch, the one reaching further out
-   has it, and at a corner the longer way round is cut back, so a token never stands in two gates at once. */
+   an arrival lands. One stretch of edge leads to one sheet: where several run on past the same stretch, the nearest neighbour has it (the
+   one sharing the most ground), so a sheet in the middle of a row isn't jumped over; and at a corner the longer way round is cut back, so a token never stands in two gates at once. */
 export const GATE_W = .5;
+const FAR = 1.5;   /* a sheet running on less than this has its own gate right where the token would land: only taken if there is no other */
 const EDGES = [["east", "x1", 1, "y"], ["west", "x0", -1, "y"], ["north", "y1", 1, "x"], ["south", "y0", -1, "x"]];
 /** Every gate leading off sheet A. A: a frame; others: [{ id, frame }]. Returns [{ to, side, gate, land }], rectangles in miles. */
 export function gatesOf(A, others) {
   const out = [], G = 1e-6;
   for (const [side, edge, dir, along] of EDGES) {
     const lo = along + "0", hi = along + "1", ex = edge[0];
-    const cand = others.map(o => ({ o, a: Math.max(A[lo], o.frame[lo]), b: Math.min(A[hi], o.frame[hi]), reach: dir * (o.frame[edge] - A[edge]) }))
-      .filter(c => c.reach > G && Math.min(A[ex + "1"], c.o.frame[ex + "1"]) - Math.max(A[ex + "0"], c.o.frame[ex + "0"]) >= .5 && c.b - c.a >= .5);
+    const cand = others.map(o => ({ o, a: Math.max(A[lo], o.frame[lo]), b: Math.min(A[hi], o.frame[hi]), reach: dir * (o.frame[edge] - A[edge]), share: Math.min(A[ex + "1"], o.frame[ex + "1"]) - Math.max(A[ex + "0"], o.frame[ex + "0"]) }))
+      .filter(c => c.reach > G && c.share >= .5 && c.b - c.a >= .5);
     const cuts = [...new Set(cand.flatMap(c => [c.a, c.b]))].sort((p, q) => p - q), runs = [];
     for (let i = 1; i < cuts.length; i++) {
-      const p = cuts[i - 1], q = cuts[i], best = cand.filter(c => c.a <= p + G && c.b >= q - G).sort((m, n) => n.reach - m.reach || (m.o.id < n.o.id ? -1 : 1))[0]; if (!best) continue;
+      const p = cuts[i - 1], q = cuts[i], best = cand.filter(c => c.a <= p + G && c.b >= q - G).sort((m, n) => (n.reach >= FAR) - (m.reach >= FAR) || n.share - m.share || n.reach - m.reach || (m.o.id < n.o.id ? -1 : 1))[0]; if (!best) continue;
       const last = runs[runs.length - 1]; if (last && last.c === best && Math.abs(last.b - p) < G) last.b = q; else runs.push({ c: best, a: p, b: q });
     }
     for (const r of runs) {

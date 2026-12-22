@@ -121,6 +121,22 @@ test("gates: no point of a sheet lies in two, however many sheets meet", () => {
     for (let x = A.frame.x0 + .05; x < A.frame.x1; x += .1) for (let y = A.frame.y0 + .05; y < A.frame.y1; y += .1) { const n = gs.filter(g => hits({ x, y }, g.gate)).length; if (n > 1) assert.fail(`${A.id}: ${n} gates at ${x.toFixed(2)}, ${y.toFixed(2)}`); }
     for (const g of gs) { const B = frames.find(f => f.id === g.to).frame; for (const [a, b] of [["x0", "x1"], ["y0", "y1"]]) assert.ok(g.land[a] >= B[a] - 1e-6 && g.land[b] <= B[b] + 1e-6, "lands on the far sheet"); } }
 });
+test("gates: in a row of three the middle sheet isn't jumped over; and of sheets that share ground, each can be reached", () => {
+  const name = (A, fs) => R.gatesOf(A.frame, fs.filter(f => f !== A)).map(g => g.to), row = [["A", 0, 20], ["B", 14, 34], ["C", 19, 39]].map(([id, a, b]) => ({ id, frame: box(a, b, 0, 20) }));
+  assert.deepEqual(row.map(f => name(f, row).sort().join("")), ["B", "AC", "B"]);
+  let seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647; let bad = 0, n = 0;
+  for (let k = 0; k < 400; k++) { const fs = [{ id: "0", frame: box(0, 20, 0, 20) }];   /* each new sheet overlaps the last by some miles, as sheets made from neighbouring hexes do */
+    for (let i = 1; i < 4; i++) { const p = fs[i - 1].frame, dx = Math.round(rnd() * 28 - 14), dy = Math.round(rnd() * 28 - 14); if (Math.max(Math.abs(dx), Math.abs(dy)) < 6) { i--; continue; } fs.push({ id: String(i), frame: box(p.x0 + dx, p.x0 + dx + 20, p.y0 + dy, p.y0 + dy + 20) }); }
+    const seen = new Set(["0"]), todo = [fs[0]]; while (todo.length) for (const t of name(todo.pop(), fs)) if (!seen.has(t)) { seen.add(t); todo.push(fs[+t]); } n++; if (seen.size < 4) bad++; }
+  assert.ok(bad <= n * .02, `${bad} of ${n} layouts have a sheet no gate reaches`); });
+test("a number counts only the thing it stands before", () => {
+  const n = t => E.parseNotes(t).features.map(f => f.kind).join(" ");
+  for (const [t, want] of [["a campsite for 4 people", "camp"], ["a camp of three tents", "camp"], ["a cave 3 squares wide", "cave"], ["a pond 4 squares across", "pond"], ["ruins of two towers", "ruins"], ["a pond 2 squares from the west edge", "pond"], ["two small ponds", "pond pond"], ["a couple of old ruined towers", "ruins ruins"], ["3 caves", "cave cave cave"]]) assert.equal(n(t), want, t); });
+test("a ruin that stepped off a pond steps off a lake added on its new spot, and keeps its place otherwise", () => {
+  const [x, y] = [-7.6, 16.6], at = { cx: x, cy: y, cols: 40, rows: 40 }, ruin = { kind: "ruins", x, y, size: 1 }, pond = { kind: "pond", x, y, size: 1 };
+  const P = E.planEncounter(WORLD, { ...at, features: [ruin, pond] }), a = P.placed[0].at; assert.ok(a);
+  const same = E.planEncounter(WORLD, { ...at, features: [{ ...ruin, at: a }, pond] }).placed[0].at; assert.deepEqual(same, a);
+  const Q = E.planEncounter(WORLD, { ...at, features: [{ ...ruin, at: a }, pond, { kind: "lake", x: a.x, y: a.y, size: .65 }] }), b = Q.placed[0]; assert.ok(b.wet || Math.hypot(b.at.x - a.x, b.at.y - a.y) * F > 30); });
 test("a point in a gate strip is moved just beside it, and stays on the sheet", () => {
   const strip = { x: 90, y: 0, width: 10, height: 100 }, top = { x: 0, y: 0, width: 90, height: 10 }, sheet = { x: 0, y: 0, width: 100, height: 100 };
   assert.deepEqual(R.outside({ x: 50, y: 50 }, [strip], sheet), { x: 50, y: 50 }); assert.deepEqual(R.outside({ x: 95, y: 50 }, [strip], sheet), { x: 89, y: 50 });
