@@ -331,7 +331,7 @@ There is no High finding. Nothing found loses saved world data by itself, and th
   3. `scripts/main.mjs:274` calls `target.pullUsers?.(owners)`. The `?.` means that if the method is absent in this Foundry version, players are quietly not pulled to the new sheet.
   4. `scripts/main.mjs:894-901` shifts tokens, notes, drawings, lights, sounds, tiles and regions when a map grows. Anything another module adds as its own embedded kind, and scene-level data such as a starting view position, is not shifted.
 
-## Found by the bug check of 2026-12-22, all fixed in 0.16.0 to 0.17.0
+## Found by the bug check of 2026-12-22, all fixed in 0.16.0 to 0.17.1
 
 Found by running the generator over many spots and the party, pin and gate code on a stand-in for Foundry. Each has a check in `tools/test/`.
 
@@ -353,6 +353,8 @@ Found by running the generator over many spots and the party, pin and gate code 
 - **SS-43** (0.16.4, decided by the GM): the land's own lakes stayed open in deep winter while ponds from the notes froze. Still open: ice costs movement like the water under it.
 
 - **SS-44** (0.17.0, decided by the GM): pasting data copied before a pin was dragged put the pin back without a word; Apply to map now asks. The party marker staying put when a member walks off on a sheet is kept on purpose.
+
+- **SS-45** (0.17.1): without Simple Calendar the hour counted from midnight, not from PF2e's `worldCreatedOn`, so darkness could disagree with the World Clock on screen.
 
 Open from the same check: an Extend that fails after its pictures are uploaded can leave the map half changed (rare).
 

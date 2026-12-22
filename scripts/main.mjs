@@ -772,7 +772,7 @@ async function encounterInput(cx, cy, cols, rows) {
 }
 /* ---------- the calendar: where in the year and the day we are ----------
    Simple Calendar (Reborn) when it is running, so the world's own months and seasons count; the coldest day is the middle of
-   its Winter season. Without it, the Gregorian year with the coldest day on 20 January. */
+   its Winter season. Without it, PF2e's World Clock: the Gregorian year with the coldest day on 20 January. */
 function calendarNow() {
   const SC = globalThis.SimpleCalendar?.api, wt = game.time.worldTime;
   try {
@@ -786,7 +786,9 @@ function calendarNow() {
       return { yearFrac: (((now - cold) / total) % 1 + 1) % 1, hour: d.hour + d.minute / 60, label: d.display?.date ?? "", source: "Simple Calendar" };
     }
   } catch (e) { console.warn(`${ID} | calendar`, e); }
-  const t = new Date(wt * 1000), start = Date.UTC(t.getUTCFullYear(), 0, 1), doy = (t - start) / 864e5;
+  /* PF2e's World Clock counts from the moment the world was made (an ISO date, read as UTC) */
+  const made = Date.parse(game.pf2e?.settings?.worldClock?.worldCreatedOn ?? "") || 0;
+  const t = new Date(made + wt * 1000), start = Date.UTC(t.getUTCFullYear(), 0, 1), doy = (t - start) / 864e5;
   return { yearFrac: (((doy - 20) / 365) % 1 + 1) % 1, hour: t.getUTCHours() + t.getUTCMinutes() / 60, label: t.toISOString().slice(0, 10), source: "world clock" };
 }
 /* Darkness follows the clock until the GM sets it by hand (a storm, a cave): then the scene is marked `held` and left alone, until they set
