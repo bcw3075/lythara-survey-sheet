@@ -341,21 +341,24 @@ async function worldStreams(w, meta, data) {
   if ((meta.version ?? 1) < 2) return null;
   const key = strHash(flowKey(meta, w)); if (flowCache?.key === key) return flowCache.flow;
   if (flowJob?.key === key) return flowJob.run;
-  const run = (async () => {
+  const before = flowJob?.run, run = (async () => {
+    await before?.catch(() => {});   /* one at a time: a job for what the world was a moment ago ends first */
     const kept = game.settings.get(ID, "streams"); let flow = null;
-    if (kept?.key === key) { try { flow = await flowFromPng(`${route(kept.path)}?v=${key}`, meta.origin); if (flow.w !== data.w || flow.h !== data.h) flow = null; } catch (e) { console.warn(`${ID} | streams`, e); } }
+    if (kept?.key === key) { try { flow = await flowFromPng(`${route(kept.path)}?v=${key}`, meta.origin, key); if (flow && (flow.w !== data.w || flow.h !== data.h)) flow = null; } catch (e) { console.warn(`${ID} | streams`, e); } }
     if (!flow) {
       if (!game.user.isGM) return null;
       const text = "Working out where the streams run across the whole world. This takes about a minute, once.", note = ui.notifications?.info(text, { progress: true });
+      const ch = new MessageChannel();
       try {
         /* a page out of sight is only let run timers once a second, so rest on a message instead */
-        const ch = new MessageChannel(); let last = performance.now();
+        let last = performance.now();
         const rest = share => { if (performance.now() - last < 40) return; return new Promise(res => { ch.port1.onmessage = () => { last = performance.now(); note?.update?.({ pct: Math.min(.99, share) }); res(); }; ch.port2.postMessage(0); }); };
-        flow = await worldFlow({ survey: data, origin: meta.origin, seed: w.seed | 0, lines: withProfiles(w, meta, data), pins: w.pins }, rest); ch.port1.close();
-        const blob = await flowToPng(flow); try { await FP().createDirectory("data", IMAGE_DIR); } catch (e) { /* already there */ }
+        flow = await worldFlow({ survey: data, origin: meta.origin, seed: w.seed | 0, lines: withProfiles(w, meta, data), pins: w.pins }, rest);
+        flowCache = { key, flow };
+        try { const blob = await flowToPng(flow, key); try { await FP().createDirectory("data", IMAGE_DIR); } catch (e) { /* already there */ }
         const up = blob && await FP().upload("data", IMAGE_DIR, new File([blob], FLOW_FILE, { type: "image/png" }), {}, { notify: false });
-        if (up?.path) await game.settings.set(ID, "streams", { key, path: up.path }); else console.warn(`${ID} | the streams could not be kept`);
-      } finally { note?.update?.({ pct: 1 }); }
+        if (up?.path) await game.settings.set(ID, "streams", { key, path: up.path }); else throw new Error("the upload was refused"); } catch (e) { console.warn(`${ID} | the streams could not be kept, so the next page works them out again`, e); }
+      } finally { ch.port1.close(); note?.update?.({ pct: 1 }); }
     }
     flowCache = { key, flow }; return flow;
   })();
@@ -370,7 +373,9 @@ async function linesIn(w, meta, data, box) {
 }
 /* a sheet keeps its small streams with it, as rows of numbers, so every page can draw them */
 const STREAM_ROW = ["x", "y", "h", "cut", "run", "turn"];
-const packStreams = lines => lines.filter(l => l.auto).map(l => ({ id: l.id, joins: l.joins, pts: l.pts.map(p => STREAM_ROW.map(k => p[k])) }));
+const packStreams = (lines, f) => lines.filter(l => l.auto).flatMap(l => { const near = l.pts.map(p => inFrame(f, p, 2.5)), parts = []; let part = null;
+  l.pts.forEach((p, i) => { if (!near[i] && !near[i - 1] && !near[i + 1]) { part = null; return; } if (!part) parts.push(part = { id: l.id + (parts.length ? `-p${parts.length}` : ""), joins: false, pts: [] }); part.pts.push(STREAM_ROW.map(k => p[k])); part.joins = !!l.joins && i === l.pts.length - 1; });
+  return parts.filter(q => q.pts.length > 1); });
 const unpackStreams = list => (list ?? []).map(l => ({ id: l.id, kind: "creek", auto: true, joins: l.joins, pts: l.pts.map(p => Object.fromEntries(STREAM_ROW.map((k, i) => [k, p[i]]))) }));
 
 /** Draw a sheet's land from the world data. Skips the image when nothing that shapes land has changed. */
@@ -383,7 +388,7 @@ export async function renderSheet(scene, { force = false } = {}) {
   let map, streams = st.streams ?? [];
   if (!force && st.renderKey === key) map = { fingerprint: st.fingerprint, skipped: true };
   else {
-    const lines = await linesIn(w, meta, data, st.frame); streams = packStreams(lines);
+    const lines = await linesIn(w, meta, data, st.frame); streams = packStreams(lines, st.frame);
     const R = renderMap({ seed: w.seed, frame: st.frame, slice, paint: w.paint, lines, pins: w.pins });
     const blob = await new Promise(res => R.canvas.toBlob(res, "image/webp", 0.82));
     if (!blob) throw new Error("This browser couldn't make the map image.");
@@ -803,9 +808,9 @@ function drawHexLines(zoom, state) {
   /* lines run on across the world, so stop them at the map's edge */
   const r = canvas.dimensions.sceneRect; if (hexLines.mask && !hexLines.mask.destroyed) hexLines.mask.destroy();
   hexLines.mask = parent.addChild(new PIXI.Graphics().beginFill(0xffffff).drawRect(r.x, r.y, r.width, r.height).endFill());
-  const w = world(), lines = [...unpackStreams(state.streams), ...w.lines], climbs = id => { const h = (state.profiles?.[id]?.h ?? []).filter(v => v != null); return h.length > 1 && h[0] < h[h.length - 1]; };   /* drawn from its mouth */
+  const w = world(), climbs = id => { const h = (state.profiles?.[id]?.h ?? []).filter(v => v != null); return h.length > 1 && h[0] < h[h.length - 1]; };   /* drawn from its mouth */
   const lk = JSON.stringify([w.seed, w.lines, w.lines.map(l => climbs(l.id)), canvas.scene.id, state.renderKey]);
-  if (lineCache?.key !== lk) lineCache = { key: lk, courses: lines.map(l => { const course = lineCourse(l, w.seed); return { kind: l.kind, small: !!l.auto, course, runs: isStream(l) ? streamRuns(l.kind, climbs(l.id) ? [...course].reverse() : course, l.auto) : null }; }) };
+  if (lineCache?.key !== lk) lineCache = { key: lk, courses: [...unpackStreams(state.streams), ...w.lines].map(l => { const course = lineCourse(l, w.seed); return { kind: l.kind, small: !!l.auto, course, runs: isStream(l) ? streamRuns(l.kind, climbs(l.id) ? [...course].reverse() : course, l.auto) : null }; }) };
   const trace = pts => pts.forEach((pt, i) => { const p = toScene(canvas.scene, pt.x, pt.y); i ? hexLines.lineTo(p.x, p.y) : hexLines.moveTo(p.x, p.y); });
   hexLines.clear();
   const shown = lineCache.courses.filter(l => l.course.some(p => inFrame(state.frame, p, 2)));

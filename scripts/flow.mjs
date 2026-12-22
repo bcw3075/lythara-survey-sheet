@@ -72,7 +72,7 @@ export async function worldFlow({ survey, origin, seed, lines = [], pins = [] },
       for (let q = 0; q < n; q++) { const k = cellOf({ x: a.x + (b.x - a.x) * q / n, y: a.y + (b.y - a.y) * q / n }); if (k < 0 || dir[k] === SEA) continue; if (a.h != null) low = Math.min(low, a.h); if (low < Infinity) E[k] = Math.min(E[k], low - 20); if (path[path.length - 1] !== k) path.push(k); } }
     const last = new Map(path.map((k, i) => [k, i]));   /* where a course comes back to a mile, the water leaves it the last time */
     for (const [k, i] of last) { if (next.has(k) && next.get(k) >= 0) continue; next.set(k, i < path.length - 1 ? path[i + 1] : -1); }
-    if (path.length) ends.set(path[path.length - 1], c[c.length - 1]); }
+    const e = c[c.length - 1], k = path[path.length - 1]; if (path.length && cellOf(e) === k && path[0] !== k) ends.set(k, ends.has(k) ? null : e); }   /* two creeks ending in one mile: neither is carried on */
   for (const [k, q] of next) if (q >= 0) { if (!above.has(q)) above.set(q, []); above.get(q).push(k); }
   /* from the sea and the edges inland, always the lowest open mile first: each mile then drains to the steepest of its neighbours that are
      done, over the lowest rim of any hollow, and no loop can form */
@@ -100,22 +100,26 @@ export async function worldFlow({ survey, origin, seed, lines = [], pins = [] },
   }
   /* the miles above each, added up from the top down; a creek of the GM's hands on the size it has reached to the stream that carries it on */
   const area = new Float32Array(N).fill(1);
-  for (let n = count - 1; n >= 0; n--) { const k = order[n], q = target(k); if (ends.has(k)) area[k] = Math.max(area[k], areaOf(ends.get(k).run)); if (q >= 0 && dir[q] !== SEA) area[q] += area[k]; }
+  for (let n = count - 1; n >= 0; n--) { const k = order[n], q = target(k); if (ends.has(k)) area[k] = Math.max(area[k], areaOf(ends.get(k)?.run ?? 0)); if (q >= 0 && dir[q] !== SEA) area[q] += area[k]; }
   /* the size a creek of the GM's has is hers to say, so no side stream comes into it bigger than it is there: the whole branch is drawn smaller */
   const share = new Map();
-  const lake = k => ground(k % W + .5 - origin.x, origin.y - (k / W | 0) - .5).fw > .5, isOwn = k => next.has(k) && !(next.get(k) < 0 && dir[k] < END && area[k] >= START && !lake(k));
-  for (const k of next.keys()) if (isOwn(k)) { next.set(k, k); } else next.delete(k);
+  /* a creek's last mile hands its water on only where the course truly ends there, on land, and the next mile is free ground */
+  const carries = k => { const e = ends.get(k), q = target(k); return next.get(k) < 0 && !!e && q >= 0 && dir[q] !== SEA && !next.has(q) && area[k] >= START && ground(e.x, e.y).fw < .5; }, isOwn = k => !carries(k);
+  for (const k of [...next.keys()].filter(k => !isOwn(k))) next.delete(k);
+  await rest(.9);
   const runs = k => dir[k] !== SEA && area[k] >= START && !next.has(k), main = new Map();
   for (let n = 0; n < count; n++) { const k = order[n], q = target(k); if (runs(k) && q >= 0) { const m = main.get(q); if (m === undefined || area[k] > area[m] || (area[k] === area[m] && k < m)) main.set(q, k); } }
   for (let n = 0; n < count; n++) { const k = order[n], q = target(k); if (!runs(k) || q < 0) continue; let f = share.get(q) ?? 1;
     if (next.has(q)) f = Math.min(1, areaOf(.8 * (nearestOwn(own, middle(F, k))?.run ?? 1e9)) / area[k]); if (f < 1) share.set(k, f); }
   const drawn = k => packArea(area[k] * (share.get(k) ?? 1));
   /* a side stream only a mile or three long is left out, unless much land drains to it */
+  await rest(.9);
   const out = { w: W, h: H, origin, dir, area: new Uint8Array(N), bed: new Uint16Array(N) }, keep = [];
   for (let n = 0; n < count; n++) { const k = order[n]; if (!runs(k) || main.has(k)) continue; const stem = [k];
     for (let q = target(k); q >= 0 && dir[q] !== SEA && !next.has(q) && main.get(q) === stem[stem.length - 1]; q = target(q)) stem.push(q);
     if (stem.length > 3 || (stem.length > 1 && area[stem[stem.length - 1]] >= 2 * START) || stem.some(q => ends.has(q))) { for (const q of stem) out.area[q] = drawn(q);
       for (let q = target(stem[stem.length - 1]); q >= 0 && runs(q) && !out.area[q]; q = target(q)) out.area[q] = drawn(q); } }   /* what a kept stream runs into is kept too, down to the sea */
+  await rest(.9); out.area[0] = 0;   /* the corner carries the record's key */
   /* the beds: from the top down never above the ground nor the bed upstream, then from the bottom up never under the water they run into */
   const bed = new Map();
   for (let n = 0; n < count; n++) if (out.area[order[n]]) keep.push(order[n]);
@@ -137,38 +141,42 @@ export function streamsIn(F, box, { ground, seed, lines = [], streamFt = () => 1
   const step = (k, d) => { const i = k % W + DX[d], j = (k / W | 0) + DY[d]; return i < 0 || j < 0 || i >= W || j >= H ? -1 : j * W + i; };
   const target = k => dir[k] < END ? step(k, dir[k]) : -1, spots = new Map(), spot = k => { let v = spots.get(k); if (!v) spots.set(k, v = { ...lowSpot(F, k, ground), h: unpackH(F.bed[k]), run: area[k] ? milesRun(unpackArea(area[k])) : 0 }); return v; };
   const mainOf = k => { let best = -1; for (let d = 0; d < 8; d++) { const q = step(k, d); if (q >= 0 && area[q] && target(q) === k && (best < 0 || area[q] > area[best] || (area[q] === area[best] && q < best))) best = q; } return best; };
-  const endAt = new Map(own.filter(c => c.length).map(c => { const e = c[c.length - 1]; return [Math.floor(origin.y - e.y) * W + Math.floor(e.x + origin.x), e]; }));
+  const endAt = new Map(own.filter(c => c.length).map(c => { const e = c[c.length - 1]; const i = Math.floor(e.x + origin.x), j = Math.floor(origin.y - e.y); return [i < 0 || j < 0 || i >= W || j >= H ? -1 : j * W + i, e]; }));
   const mid = (a, b, t = .5) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
   /* a mile's piece of its stream: a bend from the way in, by the low spot, to the way out */
-  const pieces = new Map(), piece = k => { let v = pieces.get(k); if (v) return v; const n = spot(k), m = mainOf(k), q = target(k), e = endAt.get(k), M = m >= 0 ? spot(m) : null;
-    const A = e ? { ...e, h: Math.max(n.h, e.h ?? n.h) } : M && !n.water ? { ...mid(M, n), h: (Math.max(M.h, n.h) + n.h) / 2, run: M.run } : { x: n.x, y: n.y, h: n.h, run: n.water ? n.run : 0 }; let C;
+  const pieces = new Map(), piece = k => { let v = pieces.get(k); if (v) return v; let n = spot(k); const m = mainOf(k), q = target(k), e = endAt.get(k), M = m >= 0 ? spot(m) : null;
+    const A = e ? { ...e, h: Math.max(n.h, e.h ?? n.h) } : M ? { ...mid(M, n), h: (Math.max(M.h, n.h) + n.h) / 2, run: M.run } : { x: n.x, y: n.y, h: n.h, run: 0 }, head = !e && !M; let C;
     if (q < 0) C = { x: n.x + (n.x - A.x) * .5, y: n.y + (n.y - A.y) * .5, h: n.h };
     else if (dir[q] === OWN) { const o = nearestOwn(own, n); C = o ? { x: o.x, y: o.y, h: Math.min(n.h, o.h ?? n.h), joins: true } : { ...mid(n, middle(F, q)), h: n.h }; }
     else C = { ...mid(n, spot(q)), h: area[q] ? (n.h + Math.min(n.h, spot(q).h)) / 2 : n.h };
-    pieces.set(k, v = { A, n, C, at: t => ({ x: (1 - t) ** 2 * A.x + 2 * t * (1 - t) * n.x + t * t * C.x, y: (1 - t) ** 2 * A.y + 2 * t * (1 - t) * n.y + t * t * C.y, h: t < .5 ? A.h + (n.h - A.h) * 2 * t : n.h + (C.h - n.h) * (2 * t - 1), run: Math.min(1, t * 2) * (n.run - A.run) + A.run }) }); return v; };
+    if (e) n = { ...n, x: (A.x + C.x) / 2, y: (A.y + C.y) / 2 };   /* on from the creek's last point, straight, so as not to cross it */
+    pieces.set(k, v = { A, n, C, at: t => ({ x: (1 - t) ** 2 * A.x + 2 * t * (1 - t) * n.x + t * t * C.x, y: (1 - t) ** 2 * A.y + 2 * t * (1 - t) * n.y + t * t * C.y, h: t < .5 ? A.h + (n.h - A.h) * 2 * t : n.h + (C.h - n.h) * (2 * t - 1), run: head ? n.run * t * t : Math.min(1, t * 2) * (n.run - A.run) + A.run }) }); return v; };
   const wander = p => wandered(p, own, s);
-  const wet = p => ground(p.x, p.y).fw > .55, lines_ = [];
-  const walk = k0 => { const pts = []; let turns = 0, stop = false;
-    const add = (list, fromWater) => { list = list.map(wander); if (fromWater) { let i = 0; while (i < list.length - 1 && wet(list[i + 1])) i++; list = list.slice(i); }
-      let len = 0; const L = list.map((p, i) => len += i ? Math.hypot(p.x - list[i - 1].x, p.y - list[i - 1].y) : 0), whole = Math.max(1, Math.round(len * 5280 / (6 * streamFt(list[list.length >> 1].run))));
-      list.forEach((p, i) => { if (stop || (i === 0 && pts.length)) return; pts.push({ ...p, turn: turns + whole * L[i] / (len || 1) }); if (!fromWater && wet(p)) stop = true; }); turns += whole; };
-    for (let k = k0; ; ) { const P = piece(k), q = target(k), n = P.n.water ? 4 : 8;
-      add(Array.from({ length: n + 1 }, (_, i) => P.at(i / n)), P.n.water); if (stop || q < 0 || !inside(k)) break;
-      if (dir[q] === OWN) break;
-      if (!area[q] || spot(q).water) { add([P.C, ...[.33, .66, 1].map(t => ({ ...mid(P.C, spot(q), t), h: P.C.h, run: P.n.run }))].map(p => ({ run: P.n.run, ...p }))); break; }
-      if (mainOf(q) !== k) { const J = piece(q).at(.5), c = mid(P.C, piece(q).n), at = t => ({ x: (1 - t) ** 2 * P.C.x + 2 * t * (1 - t) * c.x + t * t * J.x, y: (1 - t) ** 2 * P.C.y + 2 * t * (1 - t) * c.y + t * t * J.y, h: P.C.h + (Math.min(P.C.h, J.h) - P.C.h) * t, run: P.n.run }); add([0, .33, .66, 1].map(at)); break; }
+  /* from a stream's first mile to where it ends, or leaves the box, through any lake; then only what runs on land is kept */
+  const wet = p => ground(p.x, p.y).fw > .55, found = [];
+  const walk = k0 => { const pts = []; let turns = 0, joins = false;
+    const add = list => { list = list.map(wander); let len = 0; const at = list.map((p, i) => len += i ? Math.hypot(p.x - list[i - 1].x, p.y - list[i - 1].y) : 0), whole = Math.max(1, Math.round(len * 5280 / (6 * streamFt(list[list.length >> 1].run))));   /* whole pools to a piece, so the next starts even */
+      list.forEach((p, i) => { if (i || !pts.length) pts.push({ ...p, turn: turns + whole * at[i] / (len || 1), wet: wet(p) }); }); turns += whole; };
+    for (let k = k0; ; ) { const P = piece(k), q = target(k), run = P.n.run;
+      add(Array.from({ length: 9 }, (_, i) => P.at(i / 8))); if (q < 0 || !inside(k)) break;
+      if (dir[q] === OWN) { joins = !!P.C.joins; break; }
+      if (!area[q]) { add([0, .33, .66, 1].map(t => ({ ...mid(P.C, spot(q), t), h: P.C.h, run }))); break; }   /* the sea */
+      if (mainOf(q) !== k) { const J = piece(q).at(.5), c = mid(P.C, piece(q).n), at = t => ({ x: (1 - t) ** 2 * P.C.x + 2 * t * (1 - t) * c.x + t * t * J.x, y: (1 - t) ** 2 * P.C.y + 2 * t * (1 - t) * c.y + t * t * J.y, h: P.C.h + (Math.min(P.C.h, J.h) - P.C.h) * t, run }); add([0, .33, .66, 1].map(at)); break; }
       k = q; }
-    if (pts.length < 2) return;
-    for (const p of pts) { p.cut = Math.max(0, ground(p.x, p.y).e - p.h); for (const [key, n] of [["x", 5], ["y", 5], ["h", 1], ["cut", 1], ["run", 2], ["turn", 3]]) p[key] = +p[key].toFixed(n); delete p.v; }
-    lines_.push({ id: "stream-" + k0, kind: "creek", auto: true, joins: !!piece(lastCell(k0)).C.joins, pts }); };
-  const lastCell = k => { for (let n = 0; n < W + H; n++) { const q = target(k); if (q < 0 || !inside(k) || !area[q] || spot(q).water || mainOf(q) !== k) return k; k = q; } return k; };
-  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const k = j * W + i; if (!area[k] || dir[k] > END) continue; const water = spot(k).water, m = mainOf(k), q = target(k);
-    if (water ? q >= 0 && area[q] && !spot(q).water : m < 0 || !inside(m)) walk(k); }
-  return lines_;
+    let part = null, n = 0; const parts = [];
+    pts.forEach((p, i) => { if (p.wet && (pts[i - 1]?.wet ?? true) && (pts[i + 1]?.wet ?? true)) { part = null; return; } if (!part) parts.push(part = []); part.push(p); if (p.wet && i && !pts[i - 1].wet) part = pts[i + 1] && !pts[i + 1].wet ? part : null; });
+    for (const list of parts) { if (list.length < 2) continue; const ends = joins && list[list.length - 1] === pts[pts.length - 1];
+      found.push({ id: `stream-${k0}${n++ ? "-" + n : ""}`, kind: "creek", auto: true, joins: ends, pts: list.map(p => ({ x: +p.x.toFixed(5), y: +p.y.toFixed(5), h: +p.h.toFixed(1), cut: +Math.max(0, ground(p.x, p.y).e - p.h).toFixed(1), run: +p.run.toFixed(2), turn: +p.turn.toFixed(2) })) }); } };
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const k = j * W + i; if (!area[k] || dir[k] > END) continue; const m = mainOf(k); if (m < 0 || !inside(m)) walk(k); }
+  return found;
 }
 
 /** The record as a picture, and back: red the direction and the bed's high bits, green its low bits, blue the area. */
 export function flowToPixels(F, d) { for (let k = 0; k < F.dir.length; k++) { d[k * 4] = F.dir[k] | (F.bed[k] >> 8 << 4); d[k * 4 + 1] = F.bed[k] & 255; d[k * 4 + 2] = F.area[k]; d[k * 4 + 3] = 255; } }
 export function flowFromPixels(d, w, h, origin) { const N = w * h, F = { w, h, origin, dir: new Uint8Array(N), area: new Uint8Array(N), bed: new Uint16Array(N) }; for (let k = 0; k < N; k++) { F.dir[k] = d[k * 4] & 15; F.bed[k] = (d[k * 4] >> 4 << 8) | d[k * 4 + 1]; F.area[k] = d[k * 4 + 2]; } return F; }
-export function flowToPng(F) { const cv = document.createElement("canvas"); cv.width = F.w; cv.height = F.h; const c = cv.getContext("2d"), img = c.createImageData(F.w, F.h); flowToPixels(F, img.data); c.putImageData(img, 0, 0); return new Promise(res => cv.toBlob(res, "image/png")); }
-export async function flowFromPng(url, origin) { const img = new Image(); img.src = url; await img.decode(); const cv = document.createElement("canvas"); cv.width = img.naturalWidth; cv.height = img.naturalHeight; const c = cv.getContext("2d", { willReadFrequently: true }); c.drawImage(img, 0, 0); return flowFromPixels(c.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height, origin); }
+/* the corner mile holds the key of what the record was worked out from, so a picture is never taken for another one's */
+const keyBytes = key => [16, 8, 0].map(b => key >> b & 255);
+export function flowToPng(F, key) { const cv = document.createElement("canvas"); cv.width = F.w; cv.height = F.h; const c = cv.getContext("2d"), img = c.createImageData(F.w, F.h); flowToPixels(F, img.data); keyBytes(key).forEach((v, i) => { img.data[i] = v; }); c.putImageData(img, 0, 0); return new Promise(res => cv.toBlob(res, "image/png")); }
+/** Null when the picture is not the one of this key. */
+export async function flowFromPng(url, origin, key) { const img = new Image(); img.src = url; await img.decode(); const cv = document.createElement("canvas"); cv.width = img.naturalWidth; cv.height = img.naturalHeight; const c = cv.getContext("2d", { willReadFrequently: true }); c.drawImage(img, 0, 0);
+  const d = c.getImageData(0, 0, cv.width, cv.height).data; if (keyBytes(key).some((v, i) => d[i] !== v)) return null; const F = flowFromPixels(d, cv.width, cv.height, origin); F.dir[0] = SEA; F.area[0] = F.bed[0] = 0; return F; }

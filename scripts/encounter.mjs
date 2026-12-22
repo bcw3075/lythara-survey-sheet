@@ -691,7 +691,7 @@ export function drawEncounter(plan, pxSq = 100, layers = "all") {
   const snowPn = (gx, gy) => tbl(gx * .7 + 61, gy * .7 + 17) * .75 + tbl(gx * 1.8 + 3, gy * 1.8 + 5) * .25;
   const snowAt = (gx, gy, t) => sea.snow <= 0 || t === T.snow ? 0 : sm(0, .22, sea.snow * 1.95 - (1 - snowPn(gx, gy)) * .9);
   /* overall flow direction of the water, for streaks */
-  let fa = 0; { const wl = plan.lines.find(l => l.kind === "creek" || l.kind === "river"); if (wl && wl.pts.length > 1) { const a = wl.pts[0], b = wl.pts[wl.pts.length - 1]; fa = Math.atan2(b.v - a.v, b.u - a.u); } }
+  let fa = 0; { const across = plan.lines.filter(l => (l.kind === "creek" || l.kind === "river") && l.pts.length > 1 && l.pts.some(p => p.u > -40 && p.v > -40 && p.u < plan.Wft + 40 && p.v < plan.Hft + 40)), wl = across.find(l => !l.auto) ?? across[0]; if (wl) { const a = wl.pts[0], b = wl.pts[wl.pts.length - 1]; fa = Math.atan2(b.v - a.v, b.u - a.u); } }
   const ca = Math.cos(fa), sa = Math.sin(fa);
   let SEEDC = null;
   if (layers !== "canopy") {
