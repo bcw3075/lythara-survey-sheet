@@ -2,7 +2,7 @@
    Everything is placed on fixed world lattices (feet from the world origin), so the same spot always gives the same map,
    and a map that grows keeps everything already on it. Coordinates: world miles (x east, y north) as everywhere else;
    inside this file, local feet from the map's top-left corner (u east, v south). */
-import { CELL, T, TUNDRA, bareGround, snowEdge, buildLand, hash, fbm, meander, snowlineAt } from "./land.mjs";
+import { CELL, T, TUNDRA, bareGround, snowEdge, buildLand, heightCourse, hash, fbm, meander, snowlineAt } from "./land.mjs";
 import { makeStory } from "./story.mjs";
 import { makeSliceReader } from "./survey.mjs";
 
@@ -137,7 +137,7 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
   const x0 = cx - wmi / 2, y1 = cy + hmi / 2;
   /* land a mile around the map, so edges and lines have context */
   const slice = makeSliceReader(data.slice), land = buildLand({ seed: data.seed, frame: { x0: x0 - 1, x1: x0 + wmi + 1, y0: y1 - hmi - 1, y1: y1 + 1 }, slice, paint: data.paint, lines: data.lines, pins: data.pins });
-  const story = makeStory(land, { water: (x, y) => { const p = L(x, y); return Math.min(1e9, ...water.map(l => lineDist(l, p.u, p.v))); },
+  const story = makeStory(land, { water: (x, y) => { const p = L(x, y); return Math.min(1e9, ...water.map(l => lineDist(l, p.u, p.v) - (l.pts[0]?.hw ?? 0))); },
     open: (x, y) => around(x, y, 160, t => t === T.fields || t === T.rough || t === T.hills), woods: (x, y) => around(x, y, 60, t => t === T.woods || t === T.old) }), s = land.s;
   const around = (x, y, ft, ok) => { for (let k = 0; k < 6; k++) if (ok(terrainAt(x + ft / FT_PER_MI * Math.cos(k * Math.PI / 3), y + ft / FT_PER_MI * Math.sin(k * Math.PI / 3)))) return true; return false; };
   const W = (u, v) => ({ x: x0 + u / FT_PER_MI, y: y1 - v / FT_PER_MI });       /* local feet -> world miles */
@@ -193,6 +193,16 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
     const n1 = fbm(fx / 120, fy / 120, 3, s + 351), n2 = fbm(fx / 40, fy / 40, 2, s + 353), ridge = 1 - Math.abs(fbm(fx / 200, fy / 200, 2, s + 355) * 2 - 1);
     const hum = (n1 - .5) * 130 + (n2 - .5) * 26 + (ridge - .6) * 40;   /* fbm sits near .5, so these give roughly ±20 ft */
     return e0 + (baseElev(wx, wy) - e0) * Math.min(1, relief) + hum * Math.max(0, tune.relief); };   /* up: adds rises and hollows; down: flattens */
+  /* how big a creek is depends on how far it has run (Rhea, 2026-12-22, of the home creek at the village, 31 miles down: "something in
+     between" a little creek and the 70 to 115 ft a real one would be there): CREEK.ft wide at CREEK.mi, tapering to a yard at its source. Each
+     point gets its half-width and where it stands in the run of pools and shallows, one pool every six widths, both read from the whole
+     course, so every map of the creek agrees. */
+  function creekSize(l, pts) {
+    const c = heightCourse(l.course), h = (l.profile?.h ?? []).filter(v => v != null), run = [0], turn = [0]; if (h.length && h[0] < h[h.length - 1]) c.reverse();
+    for (let i = 1; i < c.length; i++) { const d = Math.hypot(c[i].x - c[i - 1].x, c[i].y - c[i - 1].y); run.push(run[i - 1] + d); turn.push(turn[i - 1] + d * FT_PER_MI / (6 * creekFt(run[i - 1] + d / 2))); }
+    for (const p of pts) { const w = W(p.u, p.v); let best = 1e9; for (let i = 1; i < c.length; i++) { const a = c[i - 1], b = c[i], dx = b.x - a.x, dy = b.y - a.y, t = Math.max(0, Math.min(1, ((w.x - a.x) * dx + (w.y - a.y) * dy) / (dx * dx + dy * dy || 1))), d = (w.x - a.x - t * dx) ** 2 + (w.y - a.y - t * dy) ** 2;
+      if (d < best) { best = d; p.hw = creekFt(run[i - 1] + (run[i] - run[i - 1]) * t) / 2; p.turn = turn[i - 1] + (turn[i] - turn[i - 1]) * t; } } }
+  }
   /* lines that pass near the map, bent a little more at close range */
   const pad = 60, lines = [];
   for (const l of land.lines) {
@@ -205,7 +215,8 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
     const nearSeg = (a, i, m) => (i > 0 && segBoxDist(a[i - 1], a[i], -m, -m, Wft + m, Hft + m) <= 0) || (i < a.length - 1 && segBoxDist(a[i], a[i + 1], -m, -m, Wft + m, Hft + m) <= 0);
     fine = fine.filter((p, i, a) => nearSeg(a, i, 800));
     if (!road_) for (let k = 0; k < 2 && fine.length > 2; k++) { const n = [fine[0]]; for (let i = 1; i < fine.length; i++) { const a = fine[i - 1], c = fine[i]; n.push({ u: a.u * .75 + c.u * .25, v: a.v * .75 + c.v * .25 }, { u: a.u * .25 + c.u * .75, v: a.v * .25 + c.v * .75 }); } n.push(fine[fine.length - 1]); fine = n; }
-    lines.push({ id: l.id, kind: l.kind, pts: fine.filter((p, i, a) => nearSeg(a, i, 400)) });
+    const pts_ = fine.filter((p, i, a) => nearSeg(a, i, 400)); if (l.kind === "creek") creekSize(l, pts_);
+    lines.push({ id: l.id, kind: l.kind, pts: pts_, sized: l.kind === "creek" });
   }
   /* placed features: world miles and feet, so they stay put when the map grows */
   const FT = (features ?? []).map((f, i) => { const p = L(f.x, f.y), def = FEATURES[f.kind] ?? { r: 20 }; return { ...f, i, u: p.u, v: p.v, r: (f.r ?? def.r) * (f.size ?? 1) }; });
@@ -257,7 +268,7 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
   /* a river is not one width (Rhea, 2026-11-12): along its length it swells into pools and pinches to shallow runs (a 200-ft swell), and at a bend
      its deep line moves to the outside bank, which drops steeply, while the inside shelves gently into a shallow bar. Each river line carries
      its running length and its bend at every point. */
-  for (const l of lines) if (l.kind === "river") { const P = l.pts, n = P.length; l.cum = [0]; for (let i = 1; i < n; i++) l.cum.push(l.cum[i - 1] + Math.hypot(P[i].u - P[i - 1].u, P[i].v - P[i - 1].v));
+  for (const l of lines) if (l.kind === "river" || l.sized) { const P = l.pts, n = P.length; l.cum = [0]; for (let i = 1; i < n; i++) l.cum.push(l.cum[i - 1] + Math.hypot(P[i].u - P[i - 1].u, P[i].v - P[i - 1].v));
     const ang = i => Math.atan2(P[Math.min(n - 1, i + 1)].v - P[Math.max(0, i - 1)].v, P[Math.min(n - 1, i + 1)].u - P[Math.max(0, i - 1)].u);
     const turn = P.map((_, i) => { if (i < 2 || i > n - 3) return 0; let d = ang(i + 2) - ang(i - 2); d = Math.atan2(Math.sin(d), Math.cos(d)); return d / Math.max(1, l.cum[i + 2] - l.cum[i - 2]); });
     l.bend = turn.map((_, i) => { let t = 0, c = 0; for (let d = -4; d <= 4; d++) if (turn[i + d] != null) { t += turn[i + d]; c++; } return Math.max(-1, Math.min(1, t / c * 90)); }); }
@@ -271,6 +282,14 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
     const hw = (13.5 + 8 * n) * swell * Math.max(.3, l.w ?? 1) * wMul, x = sd + bend * hw * .45;   /* the channel shifted to the outside of the bend */
     const inside = Math.sign(x) === Math.sign(bend), side = hw * (inside ? 1 + .9 * Math.abs(bend) : 1 - .25 * Math.abs(bend)), r = 1 - Math.abs(x) / side;
     return r <= 0 ? r : inside ? r ** (1 + .8 * Math.abs(bend)) : r ** (1 - .35 * Math.abs(bend)); };
+  /* a sized creek: deep slow pools and broad shallow runs in turn, the deep line on the outside of a bend and a bar on the inside. Only a creek
+     some 10 ft wide or more has pools too deep to wade. */
+  const creekAt = (l, u, v) => { const P = l.pts; if (P.length < 2) return -1; let best = 1e18, sd = 0, i = 1, t = 0;
+    for (let k = 1; k < P.length; k++) { const a = P[k - 1], b = P[k], dx = b.u - a.u, dy = b.v - a.v, q = Math.max(0, Math.min(1, ((u - a.u) * dx + (v - a.v) * dy) / (dx * dx + dy * dy || 1))), ex = u - a.u - q * dx, ey = v - a.v - q * dy, d2 = ex * ex + ey * ey; if (d2 < best) { best = d2; sd = Math.sign(dx * ey - dy * ex); i = k; t = q; } }
+    const a = P[i - 1], b = P[i], at = k => a[k] * (1 - t) + b[k] * t, W2 = at("hw"), pool = .5 + .5 * Math.sin(6.283 * at("turn") + 5 * (fbm((x0 * FT_PER_MI + at("u")) / 260, (y1 * FT_PER_MI - at("v")) / 260, 2, s + 339) - .5));
+    const bend = l.bend[i - 1] * (1 - t) + l.bend[i] * t, n = fbm((x0 * FT_PER_MI + u) / (18 + W2), (y1 * FT_PER_MI - v) / (18 + W2), 3, s + 333), hw = W2 * (1.14 - .26 * pool) * (.8 + .4 * n) * wMul, x = sd * Math.sqrt(best) + bend * hw * .4;
+    const inside = Math.sign(x) === Math.sign(bend), side = hw * (inside ? 1 + .6 * Math.abs(bend) : 1 - .2 * Math.abs(bend)), r = 1 - Math.abs(x) / side; if (r <= 0) return r * Math.max(1, hw / 6);   /* so its muddy bank is as wide as a brook's, not in step with the creek */
+    return Math.min(1, r * 1.5) ** (inside ? 1 + .8 * Math.abs(bend) : 1) * (.45 + .55 * sm(.35, .8, pool) * sm(5, 10, W2 * wMul)); };
   /* close-range wander: the line is read through a slow warp, so creeks and tracks bend every few dozen feet */
   const wob = (u, v, amp, sc, k) => { const gx = x0 * FT_PER_MI + u, gy = y1 * FT_PER_MI - v; return [u + (fbm(gx / sc, gy / sc, 3, s + k) - .5) * 2 * amp, v + (fbm(gx / sc, gy / sc, 3, s + k + 5) - .5) * 2 * amp]; };
   const lineDist = (l, u, v) => { let best = 1e9; for (let i = 1; i < l.pts.length; i++) best = Math.min(best, segDist(u, v, l.pts[i - 1], l.pts[i])); return best; };
@@ -287,10 +306,11 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
     const s0 = (owShare(i, j) * (1 - a) + owShare(i + 1, j) * a) * (1 - b) + (owShare(i, j + 1) * (1 - a) + owShare(i + 1, j + 1) * a) * b; return s0 <= -.549 ? -1 : s0; }
   /* water that freezes when snow lies: a pond or lake from the notes, a swamp's pools, and the land's own lakes. Creeks and rivers keep
      moving, and the sea is salt: open water less than a mile from the survey's ocean counts as sea. */
-  function stillAt(u, v) { if (inF(["lake", "pond"], u, v)) return true; const w = W(u, v); if (terrainAt(w.x, w.y) === T.damp) return true;
+  const runAt = (u, v) => { let w = -1; const [a, b] = wob(u, v, 9, 70, 351); for (const l of water) w = Math.max(w, l.kind === "river" ? riverAt(l, a, b) : l.sized ? creekAt(l, a, b) : 1 - lineDist(l, a, b) / halfWidth(l, u, v)); return w; };
+  function stillAt(u, v) { if (inF(["lake", "pond"], u, v)) return true; if (runAt(u, v) > 0) return false; const w = W(u, v); if (terrainAt(w.x, w.y) === T.damp) return true;
     return openWater(u, v) > 0 && (slice.seaAt?.(w.x, w.y) ?? 60) >= 1; }
   /* water depth signal: <0 dry; 0..1 shallow edge to channel */
-  function waterAt(u, v) { let w = -1; const [a, b] = wob(u, v, 9, 70, 351); for (const l of water) w = Math.max(w, l.kind === "river" ? riverAt(l, a, b) : 1 - lineDist(l, a, b) / halfWidth(l, u, v));
+  function waterAt(u, v) { let w = runAt(u, v);
     for (const f of FT) if (f.kind === "lake" || f.kind === "pond") w = Math.max(w, (1 - fdist(f, u, v)) * (f.kind === "lake" ? 1.3 : .95) * Math.max(.4, f.size ?? 1) ** .3);
     w = Math.max(w, openWater(u, v));
     /* damp ground holds standing water in its hollows: a few small pools as the land is, many and wide with Water turned up, none turned down */
@@ -332,7 +352,7 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
   const speciesHere = (wx, wy, t) => { let sp = story.speciesAt(wx, wy, t); for (let k = 1; !sp && forest(t) && k < 6; k++) sp = story.speciesAt(wx + k * .004, wy - k * .003, t); return sp; };
   const treeChance = t => t === T.old ? .72 : t === T.woods ? .78 : t === T.damp ? .5 : t === T.rough ? .035 : t === T.hills ? .05 : t === T.fields ? .006 : 0;
   /* a strip of trees, mostly willow, stands along running water in open country too */
-  const chanceAt = (wx, wy, t) => { if (t !== T.fields && t !== T.rough || !water.length) return treeChance(t); const p = L(wx, wy); return water.some(l => lineDist(l, p.u, p.v) < 45) ? .35 : treeChance(t); };
+  const chanceAt = (wx, wy, t) => { if (t !== T.fields && t !== T.rough || !water.length) return treeChance(t); const p = L(wx, wy); return water.some(l => lineDist(l, p.u, p.v) - (l.pts[0]?.hw ?? 0) < 45) ? .35 : treeChance(t); };
   const coverNear = (wx, wy) => { const fx = wx * FT_PER_MI, fy = wy * FT_PER_MI; return coverAt(wx + (fbm(fx / 40, fy / 40, 2, s + 531) - .5) * .004, wy + (fbm(fx / 40, fy / 40, 2, s + 533) - .5) * .004); };
   function edgeTree(wx, wy, u, v, r3, r4, gx, gy, t, cv) {
     const lush = Math.max(0, -(tune.decay ?? 0)), cold = t === T.snow || t === T.crag || t === T.bad;
@@ -460,6 +480,9 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
 
 /* trunk thickness in feet of radius: under THIN no wall; from THIN a wall that gives limited sight; from THICK a wall that blocks sight */
 export const TRUNK_THIN = .42, TRUNK_THICK = 1.6;
+/* A creek's width in feet after so many miles from its source: 30 ft at 31 miles, growing with the water that has joined it. */
+const CREEK = { mi: 31, ft: 30, most: 45 };
+const creekFt = mi => Math.min(CREEK.most, 3 + (CREEK.ft - 3) * (Math.max(0, mi) / CREEK.mi) ** .6);
 /* Standing dead trees: 5 to 9 in a hundred, in young and old woods alike (counted in hemlock woods and in Indiana's forests). */
 const SNAGS = .06;
 /* How thick the tall trees' trunks are, in inches across, from the thinnest tenth to the thickest: real woods have many thin ones and few
@@ -791,7 +814,7 @@ export function drawEncounter(plan, pxSq = 100, layers = "all") {
         if (wa > -.25 && wa < .18 && h < .7) { const n = 6 + (h * 20 | 0) % 6, L = (1.2 + h * 1.6) * ppf;   /* a reed clump */
           for (let k = 0; k < n; k++) { const a = -Math.PI / 2 + (hash(gx * 7 + k, gy, s + 1214) - .5) * 1.9, l = L * (.6 + hash(gx, gy * 7 + k, s + 1215) * .5), P = k % 2 ? R1 : R2;
             P.moveTo(x, y); P.quadraticCurveTo(x + Math.cos(a) * l * .5, y + Math.sin(a) * l * .5, x + Math.cos(a) * l + l * .12, y + Math.sin(a) * l); } }
-        else if (wa > .2 && wa < .55 && h < .3 && !dry && tbl((ox + u) * .35 + 17, (oy - v) * .35 + 4) > .62) { const r = (.7 + h * 3) * ppf, a = h * 40;   /* a lily pad with its notch */
+        else if (wa > .2 && wa < .55 && h < .3 && !dry && plan.stillAt(u, v) && tbl((ox + u) * .35 + 17, (oy - v) * .35 + 4) > .62) { const r = (.7 + h * 3) * ppf, a = h * 40;   /* a lily pad with its notch */
           LP.moveTo(x, y); LP.arc(x, y, r, a + .35, a + 6.0); LP.closePath(); if (h < .03) { LF.moveTo(x + r * .3, y); LF.arc(x, y, r * .3, 0, 6.3); } } }
       c.lineCap = "round"; c.lineWidth = Math.max(1, ppf * .09); c.strokeStyle = dry ? "rgba(150,128,80,.9)" : "rgba(70,96,40,.95)"; c.stroke(R1); c.strokeStyle = dry ? "rgba(128,108,68,.9)" : "rgba(104,130,56,.95)"; c.stroke(R2);
       c.fillStyle = "rgba(78,112,52,.95)"; c.fill(LP); c.lineWidth = Math.max(1, ppf * .05); c.strokeStyle = "rgba(46,70,34,.7)"; c.stroke(LP); c.fillStyle = "rgba(240,236,230,.95)"; c.fill(LF); }
