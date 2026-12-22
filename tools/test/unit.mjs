@@ -55,6 +55,12 @@ test("a lake shore: dry, then wading, then deep, in that order", () => {
   /* no dry square touches a deep one */
   let bad = 0; for (let j = 0; j < 60; j++) for (let i = 1; i < 60; i++) if (Math.abs(c[j * 60 + i] - c[j * 60 + i - 1]) === 2) bad++; assert.ok(bad < 12, `${bad} drops from dry to deep`);
 });
+test("lakes, ponds and swamp pools freeze in winter; the sea and running water don't", () => {
+  const at = { cx: SPOTS.water[0], cy: SPOTS.water[1], cols: 40, rows: 40 }, half = 100, p = E.planEncounter(WORLD, at); assert.ok(p.waterAt(half, half) > 0 && p.stillAt(half, half), "the land's own lake");
+  const salt = { ...WORLD, slice: { ...WORLD.slice, sea: "0*3600" } }, q = E.planEncounter(salt, at); assert.ok(q.waterAt(half, half) > 0 && !q.stillAt(half, half), "the sea");
+  const old = { ...WORLD, slice: { ...WORLD.slice, sea: undefined, mass: undefined } }; assert.ok(E.planEncounter(old, at).stillAt(half, half), "a survey from before the sea was measured");
+  const c = E.planEncounter(WORLD, { cx: -15, cy: 2, cols: 40, rows: 40 }); let wet = 0; for (let v = 2; v < 200; v += 4) for (let u = 2; u < 200; u += 4) if (c.waterAt(u, v) > 0) { wet++; assert.ok(!c.stillAt(u, v), "a creek"); } assert.ok(wet > 5);
+  const n = plan("open", { notes: "a pond in the middle" }); assert.ok(n.stillAt(n.placed[0].u, n.placed[0].v)); });
 test("no slider grows a tree in open water, or on ground that has none", () => {
   for (const s of ["water", "rock", "snow"]) for (const trees of [0, .3, 1]) { const t = plan(s, { tune: { trees } }); const n = t.feats.trees.filter(q => { const w = t.W(q.u, q.v), k = t.terrainAt(w.x, w.y); return t.waterAt(q.u, q.v) > 0 || [T.water, T.bad, T.crag, T.snow].includes(k); }).length; assert.equal(n, 0, `${s} at ${trees}`); }
 });

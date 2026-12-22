@@ -263,6 +263,10 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
     owS.set(k, v = (n / 81 - .5) * 1.1 + Math.max(0, f / 81 - .75) * 1.8); return v; };
   function openWater(u, v) { if (!hasOpen) return -1; const gx = (x0 * FT_PER_MI + u) / OW, gy = (y1 * FT_PER_MI - v) / OW, i = Math.floor(gx), j = Math.floor(gy), a = gx - i, b = gy - j;
     const s0 = (owShare(i, j) * (1 - a) + owShare(i + 1, j) * a) * (1 - b) + (owShare(i, j + 1) * (1 - a) + owShare(i + 1, j + 1) * a) * b; return s0 <= -.549 ? -1 : s0; }
+  /* water that freezes when snow lies: a pond or lake from the notes, a swamp's pools, and the land's own lakes. Creeks and rivers keep
+     moving, and the sea is salt: open water less than a mile from the survey's ocean counts as sea. */
+  function stillAt(u, v) { if (inF(["lake", "pond"], u, v)) return true; const w = W(u, v); if (terrainAt(w.x, w.y) === T.damp) return true;
+    return openWater(u, v) > 0 && (slice.seaAt?.(w.x, w.y) ?? 60) >= 1; }
   /* water depth signal: <0 dry; 0..1 shallow edge to channel */
   function waterAt(u, v) { let w = -1; const [a, b] = wob(u, v, 9, 70, 351); for (const l of water) w = Math.max(w, l.kind === "river" ? riverAt(l, a, b) : 1 - lineDist(l, a, b) / halfWidth(l, u, v));
     for (const f of FT) if (f.kind === "lake" || f.kind === "pond") w = Math.max(w, (1 - fdist(f, u, v)) * (f.kind === "lake" ? 1.3 : .95) * Math.max(.4, f.size ?? 1) ** .3);
@@ -410,7 +414,7 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
     const kind = forest(t) ? (r3 < (t === T.old ? .16 : .1) + lu * .2 ? "fern" : r3 < .38 + lu * .1 ? "leaf" : null) : (t === T.fields || t === T.rough || t === T.hills || t === T.damp) ? (r3 < .34 ? "tuft" : r3 < (t === T.fields ? .37 : .355) + lu * .06 ? "flower" : r4 < lu * .08 ? "fern" : null) : null;
     if (kind) feats.tufts.push({ u, v, kind, r: r4, t });
   });
-  return { cols, rows, Wft, Hft, x0, y1, cx, cy, tune, season, placed: FT, inF, land, terrainAt, coverAt, goingF, goingAt, GOING, elevAt, waterAt, roadAt, W, L, lines, feats };
+  return { cols, rows, Wft, Hft, x0, y1, cx, cy, tune, season, placed: FT, inF, land, terrainAt, coverAt, goingF, goingAt, GOING, elevAt, waterAt, stillAt, roadAt, W, L, lines, feats };
 }
 
 /* trunk thickness in feet of radius: under THIN no wall; from THIN a wall that gives limited sight; from THICK a wall that blocks sight */
@@ -681,7 +685,7 @@ export function drawEncounter(plan, pxSq = 100, layers = "all") {
           const along = gx * ca - gy * sa, across = gx * sa + gy * ca, z = Math.min(1, wa);
           col = mixc([110, 150, 136], [62, 112, 112], sm(0, .4, z)); col = mixc(col, [40, 74, 80], sm(.4, .95, z));
           if (t === T.damp) col = mixc(col, mixc([92, 100, 64], [70, 80, 52], n2), .5);   /* swamp water: still, peaty, green-brown */
-          if (sea.snow > .25 && (t === T.damp || plan.inF(["lake", "pond"], u, v))) {   /* still water freezes: grey-blue ice, white cracks, snow blown across it */
+          if (sea.snow > .25 && plan.stillAt(u, v)) {   /* still water freezes: grey-blue ice, white cracks, snow blown across it */
             const cr = Math.abs(tbl(gx * 1.3 + 5, gy * 1.3 + 50) - .5), cr2 = Math.abs(tbl(gx * 3.1 + 70, gy * 3.1 + 9) - .5);
             col = mixc([196, 210, 222], [168, 186, 204], sm(.3, .7, n2)); d = (nA - .5) * 8;
             if (cr < .007) { col = mixc(col, [234, 240, 247], .55); d += 4; }
