@@ -913,12 +913,20 @@ export async function createEncounter({ x, y, cols = 40, rows = 40, name, from, 
   if (activate) await scene.activate(); else if (view) await scene.view();
   return { ok: true, scene: scene.id, name: scene.name, at, cols, rows, members: crew?.placed ?? 0, party: crew, features: features.map(f => f.kind), unknown: parsed.unknown, ...drawn };
 }
-/** Put tokens at given places, ignoring walls and terrain: the whole map moves together, nobody is walking anywhere. Only those
-    not there yet are moved. Foundry refuses, without a word, a place outside the scene's present canvas, so a map growing west or
-    north asks twice: before the resize for all it can, and after it for tokens that stood near the far edge. */
-export async function tokensTo(scene, places) {
-  const ups = places.filter(p => { const t = scene.tokens.get(p._id); return t && (t.x !== p.x || t.y !== p.y); }); if (!ups.length) return;
+/** Put tokens at given places, ignoring walls and terrain: the whole map moves together, nobody is walking anywhere. Foundry stops
+    a token, without a word, at the edge of the canvas as it is drawn now. So a map growing west or north asks twice: before the
+    resize for every token whose place is inside the present canvas (within), and for the rest once the bigger canvas is drawn. */
+export async function tokensTo(scene, places, within = null) {
+  const half = scene.grid.size / 2, there = p => { const t = scene.tokens.get(p._id); return !t || (t.x === p.x && t.y === p.y); };
+  const inside = p => { const t = scene.tokens.get(p._id), x = p.x + (t.width ?? 1) * half, y = p.y + (t.height ?? 1) * half; return x < within.width && y < within.height; };
+  const ups = places.filter(p => !there(p) && (!within || inside(p))); if (!ups.length) return true;
   await scene.updateEmbeddedDocuments("Token", ups, { animate: false, movement: Object.fromEntries(ups.map(p => [p._id, { constrainOptions: { ignoreWalls: true, ignoreCost: true } }])), [ID]: { [SYNC]: true } });
+  return places.every(there);
+}
+/* the canvas follows a resize a moment later; at most 30 seconds, and at once for a scene not on screen here */
+async function canvasDrawn(scene) {
+  const { width, height } = scene.dimensions;
+  for (let i = 0; i < 300 && scene.isView && !(canvas.ready && !canvas.loading && canvas.dimensions?.width === width && canvas.dimensions?.height === height); i++) await new Promise(r => setTimeout(r, 100));
 }
 /** Grow an encounter map at one edge by some squares. The land is fixed to the world, so what is already there stays put;
     everything placed by hand (tokens, notes, drawings, templates, lights and walls you added) is shifted with it. */
@@ -935,14 +943,15 @@ async function extend(scene, side, squares) {
   const before = scene.dimensions, width = cols * ENC_PX, height = rows * ENC_PX, g = scene.grid.calculateDimensions(width, height, scene.padding);
   const dims = { sceneX: g.x - scene.shiftX, sceneY: g.y - scene.shiftY, sceneWidth: width, sceneHeight: height };
   const dx = dims.sceneX - before.sceneX + (side === "west" ? n * ENC_PX : 0), dy = dims.sceneY - before.sceneY + (side === "north" ? n * ENC_PX : 0);
-  const places = scene.tokens.map(t => ({ _id: t.id, x: t.x + dx, y: t.y + dy })), settle = () => tokensTo(scene, places);
+  const places = scene.tokens.map(t => ({ _id: t.id, x: t.x + dx, y: t.y + dy })), within = { width: before.width, height: before.height };
+  const settle = async () => { await canvasDrawn(scene); if (!await tokensTo(scene, places)) ui.notifications.warn("The map grew, but some tokens couldn't be moved with it: check where they stand."); };
   const shift = async () => { if (dx || dy) for (const type of ["Wall", "Note", "Drawing", "AmbientLight", "AmbientSound", "Tile", "Region"]) {
     const docs = scene.getEmbeddedCollection(type)?.filter(x => !x.getFlag(ID, "enc")) ?? []; if (!docs.length) continue;
     const ups = docs.map(x => type === "Wall" ? { _id: x.id, c: [x.c[0] + dx, x.c[1] + dy, x.c[2] + dx, x.c[3] + dy] }
       : type === "Region" ? { _id: x.id, shapes: x.toObject().shapes.map(sh => sh.points ? { ...sh, points: sh.points.map((v, i) => v + (i % 2 ? dy : dx)) } : { ...sh, x: (sh.x ?? 0) + dx, y: (sh.y ?? 0) + dy }) }
       : { _id: x.id, x: x.x + dx, y: x.y + dy });
     await scene.updateEmbeddedDocuments(type, ups, { animate: false, [ID]: { [SYNC]: true } });
-  } await settle(); };
+  } await tokensTo(scene, places, within); };
   const r = await drawEncounterScene(scene, { reason: "extend", grow: { state: { cx: +cx.toFixed(9), cy: +cy.toFixed(9), cols, rows }, dims, shift, settle,
     fog: { from: { width: before.sceneWidth, height: before.sceneHeight }, to: { width, height }, at: { x: side === "west" ? n * ENC_PX : 0, y: side === "north" ? n * ENC_PX : 0 } } } });
   return { side, squares: n, cols, rows, shifted: [dx, dy], ...r };
