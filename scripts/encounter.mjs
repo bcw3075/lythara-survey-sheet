@@ -654,26 +654,27 @@ export function drawEncounter(plan, pxSq = 100, layers = "all") {
   const stoneAt = (gx0, gy0, S) => { const gx = gx0 * .83 + gy0 * .56, gy = gy0 * .83 - gx0 * .56, cx_ = Math.floor(gx / S), cy_ = Math.floor(gy / S), hs = ihash(cx_, cy_), h2 = ihash(cx_ + 71, cy_ - 13), h3 = ihash(cx_ - 29, cy_ + 47);
     const fu = gx / S - cx_ - .5 - (h2 - .5) * .36, fv = gy / S - cy_ - .5 - (h3 - .5) * .36, rr = hs < .1 ? 0 : .3 + hs * .2, dd = Math.hypot(fu * (1 + h2 * .4), fv * (1 + h3 * .4));
     return { in: dd < rr, tone: h2, shade: (-(fu + fv) * 40 + (hs - .5) * 16) }; };
-  const snowTex = (gx, gy, col) => { let d = 0;
+  /* wind: 1 on open high ground, less where trees or low country break it. No wind, no drift streaks and no scoured stones */
+  const snowTex = (gx, gy, col, wind = 1) => { let d = 0;
           /* (the noise table makes features about 23 units across, so an argument of gx * 23 / F gives features F feet wide) */
           /* drifts about 40 and 15 ft across, lit from the north-west: bright windward faces, blue lee shade */
           const hD = (x, y) => tbl(x * .58 + 7, y * .58 + 1) * .6 + tbl(x * 1.5 + 3, y * 1.5 + 5) * .4;
-          const lit = (hD(gx - .7, gy + .7) - hD(gx + .7, gy - .7)) * 3;
+          const lit = (hD(gx - .7, gy + .7) - hD(gx + .7, gy - .7)) * 3 * (.35 + .65 * wind);
           const along = gx * .8 + gy * .6, across = gy * .8 - gx * .6, bend = tbl(gx * .9 + 3, gy * .9 + 9) * 3;
           const rip = tbl(along * 1.4 + 2, across * 8 + bend);             /* wind ripples (sastrugi) about 3 ft apart */
-          col = mixc(col, [158, 176, 208], sm(.0, .25, -lit) * .8 + sm(.3, .55, 1 - rip) * .2);
+          col = mixc(col, [158, 176, 208], sm(.0, .25, -lit) * .8 + sm(.3, .55, 1 - rip) * .2 * wind);
           col = mixc(col, [252, 252, 254], sm(.0, .2, lit) * .6);
-          d += lit * 30 + (rip - .5) * 18;
+          d += lit * 30 + (rip - .5) * 18 * wind;
           /* wind-scoured patches, about 50 ft, where rock and frozen scree show through */
           const sc = tbl(gx * .46 + 50, gy * .46 + 20) * .7 + tbl(gx * 3 + 9, gy * 3 + 31) * .3;
-          if (sc > .64) { const k = sm(.64, .74, sc), st = stoneAt(gx, gy, 1.1);   /* frozen scree: rounded stones with frost-dark gaps, not grain */
+          if (wind === 1 && sc > .64) { const k = sm(.64, .74, sc), st = stoneAt(gx, gy, 1.1);   /* frozen scree: rounded stones with frost-dark gaps, not grain */
             col = mixc(col, st.in ? mixc([128, 122, 112], [92, 88, 82], st.tone) : [70, 68, 66], k * (st.in ? .85 : .6)); d += (st.in ? st.shade : -10) * k; }
           if (ihash(gx * 9, gy * 9) > .996) col = [255, 255, 255];
         
     return { col, d }; };
-  /* lying snow: patchy at first (drifts fill hollows), whole when deep; a little thinner under trees */
+  /* lying snow: patchy at first (drifts fill hollows), whole when deep. Bare crowns let it through, so a leafless wood is as white as a field */
   const snowPn = (gx, gy) => tbl(gx * .7 + 61, gy * .7 + 17) * .75 + tbl(gx * 1.8 + 3, gy * 1.8 + 5) * .25;
-  const snowAt = (gx, gy, t) => sea.snow <= 0 || t === T.snow ? 0 : sm(0, .1, sea.snow * 1.3 - (1 - snowPn(gx, gy)) * .9 + (forest(t) ? -.07 : 0));
+  const snowAt = (gx, gy, t) => sea.snow <= 0 || t === T.snow ? 0 : sm(0, .22, sea.snow * 1.95 - (1 - snowPn(gx, gy)) * .9);
   /* overall flow direction of the water, for streaks */
   let fa = 0; { const wl = plan.lines.find(l => l.kind === "creek" || l.kind === "river"); if (wl && wl.pts.length > 1) { const a = wl.pts[0], b = wl.pts[wl.pts.length - 1]; fa = Math.atan2(b.v - a.v, b.u - a.u); } }
   const ca = Math.cos(fa), sa = Math.sin(fa);
@@ -694,11 +695,11 @@ export function drawEncounter(plan, pxSq = 100, layers = "all") {
         if (t === T.woods || t === T.old) col = mixc(col, [58, 78, 34], sm(.55, .7, tbl(gx / 7 + 5, gy / 7 + 2)) * .7);
         /* season: dormant straw grass in winter, fresh green in spring, leaf litter in autumn, snow lying in patches */
         if (sea.dormant > 0 && (t === T.fields || t === T.rough || t === TUNDRA || t === T.hills || t === T.damp)) col = mixc(col, mixc([156, 142, 98], [128, 118, 84], n2), sea.dormant * .75);
-        if (sea.dormant > 0 && (t === T.woods || t === T.old)) col = mixc(col, [92, 74, 50], sea.dormant * .5);
+        if (sea.dormant > 0 && (t === T.woods || t === T.old)) col = mixc(col, mixc([92, 74, 50], [98, 78, 54], sea.snow), sea.dormant * (.5 + .25 * sea.snow));
         if (sea.fresh > 0 && (t === T.fields || t === T.rough || t === TUNDRA || t === T.hills || t === T.damp)) col = mixc(col, [118, 166, 58], sea.fresh * .35);
         if (sea.autumn > 0 && (t === T.woods || t === T.old)) col = mixc(col, mixc([150, 96, 40], [120, 70, 30], n2), sea.autumn * .55 * sm(.35, .6, tbl(gx * 2 + 4, gy * 2 + 9)));
         if (sea.snow > 0 && t !== T.snow && t !== T.crag && t !== T.bad) { const cov = snowAt(gx, gy, t);   /* crag lays its own snow after its texture */
-          if (cov > 0) { const sn = snowTex(gx, gy, mixc([222, 228, 238], [206, 214, 228], .5)); col = mixc(col, sn.col, cov); dAdd += sn.d * cov; } }
+          if (cov > 0) { const sn = snowTex(gx, gy, mixc([222, 228, 238], [206, 214, 228], .5), forest(t) ? .12 : .45); col = mixc(col, sn.col, cov); dAdd += sn.d * cov; } }
         /* decay: grass and moss go grey-brown in patches */
         if (decayS < 0 && t !== T.snow && t !== T.crag && !(sea.snow > .5)) col = mixc(col, mixc([84, 140, 46], [52, 104, 38], n2), -decayS * (.3 + .3 * sm(.3, .7, tbl(gx * .6 + 11, gy * .6 + 4))));   /* lush: deep green growth and moss, in patches */
         if (decay > 0 && t !== T.snow && t !== T.crag) col = mixc(col, mixc([134, 122, 88], [100, 92, 72], n2), decay * (.4 + .5 * sm(.3, .7, tbl(gx * .6 + 3, gy * .6 + 8))));
@@ -763,6 +764,7 @@ export function drawEncounter(plan, pxSq = 100, layers = "all") {
         if (rd < 6.5) { const e = sm(6.5, 4.8, rd); col = mixc(col, mixc([138, 116, 82], [118, 98, 70], n2), e); if (Math.abs(rd - 2.6) < .7) d -= 18 * e; if (ihash(gx * 4, gy * 4) > .93) d += 24 * e; }
         if (wa > -.55 && wa <= 0) { /* wet mud and pebbles on the banks */
           const m = sm(-.55, -.1, wa) * (sea.snow > .25 ? .25 : 1); col = mixc(col, mixc([120, 104, 74], [86, 72, 54], m), m * .9); if (wa > -.06) d -= 26 * (sea.snow > .25 ? .4 : 1);   /* frozen banks lie under the snow */
+          if (sea.snow > .25 && wa > -.3) { const k = sm(.35, .75, tbl(gx * 1.6 + 45, gy * 1.6 + 13)); col = mixc(col, mixc([112, 104, 98], [70, 60, 50], k), sm(-.06 - .22 * k, -.02 - .06 * k, wa) * (.3 + .55 * k)); }   /* the cut bank shows dark between snow and water */
         }
         if (wa > 0) {
           const along = gx * ca - gy * sa, across = gx * sa + gy * ca, z = Math.min(1, wa);
@@ -773,6 +775,10 @@ export function drawEncounter(plan, pxSq = 100, layers = "all") {
             col = mixc([196, 210, 222], [168, 186, 204], sm(.3, .7, n2)); d = (nA - .5) * 8;
             if (cr < .007) { col = mixc(col, [234, 240, 247], .55); d += 4; }
             const cov = sm(.45, .75, tbl(gx * .7 + 33, gy * .7 + 8)) * Math.min(1, sea.snow * 1.4); if (cov > 0) col = mixc(col, [234, 238, 245], cov * .9);
+          }
+          else if (sea.snow > .25) {   /* running water stays open: dark and dull under a winter sky, with thin ice along the slack edge */
+            col = mixc(col, mixc([88, 104, 112], [38, 52, 62], sm(0, .6, z)), .8);
+            const ice = sm(.13 + .1 * tbl(gx * .9 + 21, gy * .9 + 3), .02, z) * Math.min(1, sea.snow * 1.4); if (ice > 0) col = mixc(col, [206, 218, 228], ice * .85);
           }
           const st1 = tbl(along / 9, across / .7), st2 = tbl(along / 3 + 7, across / .4 + 3);
           d = (st1 - .5) * 16 + (st2 - .5) * 10 + (1 - z) * 6;
@@ -870,15 +876,15 @@ export function drawEncounter(plan, pxSq = 100, layers = "all") {
       c.beginPath(); for (let k = 0; k < 9; k++) { const a = k / 9 * 6.283, rr = r * (k % 2 ? 1 : 1.35); k ? c.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr) : c.moveTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); } c.closePath(); c.fill(); }
   }
   /* undergrowth is ground-level: it belongs to the map image, not the overhead canopy that fades */
-  if (layers !== "canopy") for (const b of plan.feats.brush) if (!(sea.snow > 0 && snowAt(ox + b.u, oy - b.v, b.t) > .5)) realCanopy(c, b.u * ppf, b.v * ppf, b.r * ppf, null, b.u * 13 + b.v * 7, ppf, .8, "brush", { leaf: b.leaf ?? 1, aut: b.aut ?? 0, hue: b.hue ?? 0, fresh: plan.season?.fresh ?? 0 });
+  if (layers !== "canopy") for (const b of plan.feats.brush) if (!(sea.snow > 0 && snowAt(ox + b.u, oy - b.v, b.t) > .5)) realCanopy(c, b.u * ppf, b.v * ppf, b.r * ppf, null, b.u * 13 + b.v * 7, ppf, .8, "brush", { leaf: b.leaf ?? 1, aut: b.aut ?? 0, hue: b.hue ?? 0, fresh: plan.season?.fresh ?? 0, snow: sea.snow });
   if (layers !== "ground") {
     /* canopies, small first so big crowns sit on top */
     const trees = plan.feats.trees.slice().sort((a, b) => a.R - b.R);
     for (const t of trees) {
       const x = t.u * ppf, y = t.v * ppf, R = t.R * ppf, col = hex(t.col);
-      if (t.dead) { realDeadTree(c, x, y, R, t.seed, ppf); continue; }
+      if (t.dead) { realDeadTree(c, x, y, R, t.seed, ppf, "dead", sea.snow); continue; }
       if (t.kind === "pine" || t.kind === "hemlock") { realConifer(c, x, y, R, col, t.seed, ppf); if (sea.snow > .15) snowDust(c, x, y, R, t.seed, sea.snow); }
-      else { realCanopy(c, x, y, R, col, t.seed, ppf, 1, t.kind, { leaf: t.leaf ?? 1, aut: t.aut ?? 0, hue: t.hue ?? 0, fresh: plan.season?.fresh ?? 0 }); }
+      else { realCanopy(c, x, y, R, col, t.seed, ppf, 1, t.kind, { leaf: t.leaf ?? 1, aut: t.aut ?? 0, hue: t.hue ?? 0, fresh: plan.season?.fresh ?? 0, snow: sea.snow }); }
     }
   }
   if (layers === "all") { c.strokeStyle = "rgba(20,20,10,.09)"; c.lineWidth = Math.max(1, pxSq / 70); c.beginPath(); for (let i = 0; i <= plan.cols; i++) { c.moveTo(i * pxSq + .5, 0); c.lineTo(i * pxSq + .5, h); } for (let j = 0; j <= plan.rows; j++) { c.moveTo(0, j * pxSq + .5); c.lineTo(w, j * pxSq + .5); } c.stroke(); }
@@ -909,7 +915,7 @@ const RAMP_FRESH = [[40, 66, 26], [70, 108, 34], [112, 150, 46], [160, 190, 70],
 function realCanopy(c, x, y, R, col, seed, ppf, scale, kind, sea) {
   const r_ = rng(Math.round(seed * 9973) + 17), Rft = R / ppf, lf = sea?.leaf ?? 1, aut = sea?.aut ?? 0, fresh = sea?.fresh ?? 0, hue = RAMP_AUT[sea?.hue ?? 0];
   /* bare: the branches only; thin: branches under a sparse crown */
-  if (lf < .12) return realDeadTree(c, x, y, R, seed, ppf, "bare");
+  if (lf < .12) return realDeadTree(c, x, y, R, seed, ppf, "bare", sea?.snow ?? 0);
   const keep = lf >= 1 ? null : rng(Math.round(seed * 31) + 7);
   if (keep) realDeadTree(c, x, y, R, seed, ppf, "bare");
   const tint = (kind === "birch" || kind === "beech" || kind === "beechS" || kind === "willow" ? .4 : kind === "dark" ? -.35 : kind === "brush" ? -.15 : 0) + (r_() - .5) * .6, val = (kind === "dark" ? .9 : 1) * (.9 + r_() * .2);
@@ -941,7 +947,7 @@ function realCanopy(c, x, y, R, col, seed, ppf, scale, kind, sea) {
   }
 }
 /* a dead tree from above: bare grey limbs radiating from the trunk, forking as they go, with their shadow cast south-east */
-function realDeadTree(c, x, y, R, seed, ppf, style = "dead") {
+function realDeadTree(c, x, y, R, seed, ppf, style = "dead", snow = 0) {
   const bare = style === "bare", depthMax = bare ? 4 : 3;
   const r_ = rng(Math.round(seed * 9973) + 53), limbs = [];
   const tips = [];
@@ -952,13 +958,15 @@ function realDeadTree(c, x, y, R, seed, ppf, style = "dead") {
   const draw = (dx, dy, col) => { for (const [a, b, e, f, w] of limbs) { c.strokeStyle = col; c.lineWidth = w; c.beginPath(); c.moveTo(a + dx, b + dy); c.lineTo(e + dx, f + dy); c.stroke(); } };
   c.save(); c.globalCompositeOperation = "multiply"; draw(R * .22, R * .26, "rgba(120,124,136,.55)"); c.restore();
   if (bare) {   /* a living bare crown: a haze of fine twigs over the limb tips, so a winter wood still reads as a wood from above */
-    const g = c.createRadialGradient(x, y, R * .1, x, y, R * .95); g.addColorStop(0, "rgba(74,60,46,.30)"); g.addColorStop(.7, "rgba(80,66,52,.22)"); g.addColorStop(1, "rgba(80,66,52,0)");
+    const g = c.createRadialGradient(x, y, R * .1, x, y, R * .95); const k = snow > .3 ? .35 : 1;   /* over snow the ground must show through where crowns meet */
+    g.addColorStop(0, `rgba(74,60,46,${.3 * k})`); g.addColorStop(.7, `rgba(80,66,52,${.22 * k})`); g.addColorStop(1, "rgba(80,66,52,0)");
     c.fillStyle = g; c.beginPath(); c.arc(x, y, R * .95, 0, 6.3); c.fill();
-    c.strokeStyle = "rgba(78,64,50,.55)"; c.lineWidth = Math.max(.6, ppf * .07); c.beginPath();
+    c.strokeStyle = `rgba(78,64,50,${snow > .3 ? .3 : .55})`; c.lineWidth = Math.max(.6, ppf * .07); c.beginPath();
     for (const [tx, ty, a] of tips) for (let k = 0; k < 4; k++) { const b = a + (r_() - .5) * 2.2, l = R * (.05 + r_() * .1); c.moveTo(tx, ty); c.lineTo(tx + Math.cos(b) * l, ty + Math.sin(b) * l); }
     c.stroke();
     draw(1, 1, "#2a221c"); draw(0, 0, "#6a5a4a"); } else { draw(1, 1, "#3e3833"); draw(0, 0, "#8a8178"); }
-  c.lineWidth = Math.max(1, ppf * .2); c.strokeStyle = bare ? "rgba(150,132,112,.45)" : "rgba(200,192,180,.5)"; for (const [a, b, e, f, w] of limbs) if (w > ppf * .3) { c.beginPath(); c.moveTo(a - 1, b - 1); c.lineTo(e - 1, f - 1); c.stroke(); }
+  if (snow > .3) { c.strokeStyle = "rgba(236,241,248,.85)"; for (const [a, b, e, f, w] of limbs) if (w > ppf * .18) { c.lineWidth = w * .45; c.beginPath(); c.moveTo(a - w * .18, b - w * .18); c.lineTo(e - w * .18, f - w * .18); c.stroke(); } }   /* snow lies along the limbs */
+  else { c.lineWidth = Math.max(1, ppf * .2); c.strokeStyle = bare ? "rgba(150,132,112,.45)" : "rgba(200,192,180,.5)"; for (const [a, b, e, f, w] of limbs) if (w > ppf * .3) { c.beginPath(); c.moveTo(a - 1, b - 1); c.lineTo(e - 1, f - 1); c.stroke(); } }
   const tr = Math.max(2, ppf * .9); c.fillStyle = "#5e554c"; c.beginPath(); c.arc(x, y, tr, 0, 7); c.fill(); c.fillStyle = "#9a9086"; c.beginPath(); c.arc(x - tr * .25, y - tr * .25, tr * .55, 0, 7); c.fill();
 }
 /* snow caught on a conifer's branch tips, more on the sunlit north-west side */
