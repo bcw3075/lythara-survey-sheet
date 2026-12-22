@@ -3,52 +3,32 @@ import { CELL, lineCourse, T as TERRAIN } from "./land.mjs";
 import { classifyImage, surveyToPng, surveyFromPng, surveySlice, SURVEY_FILE, SURVEY_VERSION } from "./survey.mjs";
 import { harvestScene, restoreScene, growExplored, syncExploration, exploredArea } from "./explore.mjs";
 import { planEncounter, drawEncounter, parseNotes, squareCosts, readPlan, readLand as landOfPlan, LAND_SCHEMA, TRUNK_THIN, TRUNK_THICK, trunkCover, FT_PER_MI, SQ_FT } from "./encounter.mjs";
+import { num, cleanPins, cleanLines, cleanPaint, cleanHexes, gatesOf, outside, costRects, sunTimes, darknessAt, entrySquare, partySpots } from "./rules.mjs";
 
 const ID = "lythara-survey-sheet";
 const IMAGE_DIR = "assets/map-tools";
 const PIN_FOLDER = "Survey Sheet Pins";
 const KIND_ICON = { village: "icons/svg/village.svg", camp: `modules/${ID}/icons/camp.svg`, ruin: `modules/${ID}/icons/ruin.svg`, gate: `modules/${ID}/icons/gate.svg`, site: `modules/${ID}/icons/site.svg` };
-const LINE_KINDS = ["creek", "river", "road", "track"];
 const RENDER_VERSION = 8, MAX_PX = 16000, MARGIN = 3;
 const PIN_STYLE = { hasBackground: false, alwaysShowTooltip: true, dropShadowEnabled: true, dropShadowColor: "#000000", dropShadowAlpha: 0.8, dropShadowDistance: 0, dropShadowBlur: 2, dropShadowAngle: 0, strokeColor: "#000000", strokeAlpha: 1, strokeThickness: 4 };
 
 const FP = () => foundry.applications.apps.FilePicker.implementation;
 const route = p => foundry.utils.getRoute(p);
+/* one job at a time: a second click while a map is being drawn is refused, not started beside the first */
 let busy = false;
+const BUSY = "One thing at a time: a map is still being made, or its window is still open.";
+async function exclusive(fn) {
+  if (busy) throw new Error(BUSY);
+  busy = true; try { return await fn(); } finally { busy = false; }
+}
+/* jobs that must follow one another, each seeing what the one before it saved */
+const inTurn = () => { let tail = Promise.resolve(); return fn => { const run = tail.then(fn); tail = run.catch(() => {}); return run; }; };
 
 /* ---------- world data: one seed, one pin list, one set of lines and one paint store for the whole world ---------- */
 const WORLD_DEFAULT = { version: 1, seed: 1147, origin: null, pins: [], lines: [], paint: "" };
 const world = () => foundry.utils.mergeObject(foundry.utils.deepClone(WORLD_DEFAULT), game.settings.get(ID, "world") ?? {});
 const saveWorld = w => game.settings.set(ID, "world", w);
 const survey = () => game.settings.get(ID, "survey") ?? null;
-
-/* ---------- checking what comes in ---------- */
-/* Pin icons must be image files on this server, so pasted data can't make every player's browser load an outside address. */
-const safeIcon = v => typeof v === "string" && v.length <= 200 && /^[\w][\w\- .%/]*\.(svg|webp|png|jpe?g|avif|gif)$/i.test(v) && !v.includes("..") && !v.includes("//") ? v : null;
-const num = (v, lim) => { const n = Number(v); if (!Number.isFinite(n) || Math.abs(n) > lim) throw new Error("A position is damaged."); return +n.toFixed(3); };
-function cleanPins(list) {
-  if (!Array.isArray(list) || list.length > 300) throw new Error("The pin list is missing or too long.");
-  return list.map(p => {
-    if (typeof p?.id !== "string" || !/^[\w-]{1,60}$/.test(p.id)) throw new Error("A pin is damaged.");
-    return { id: p.id, name: String(p.name ?? "Unnamed pin").slice(0, 120), kind: Object.hasOwn(KIND_ICON, p.kind) ? p.kind : "site", src: String(p.src ?? "").slice(0, 60), icon: safeIcon(p.icon), known: !!p.known, home: !!p.home, x: num(p.x, 20000), y: num(p.y, 20000) };
-  });
-}
-function cleanLines(list) {
-  if (!Array.isArray(list) || list.length > 200) throw new Error("The line list is missing or too long.");
-  return list.map(l => {
-    if (typeof l?.id !== "string" || !/^[\w-]{1,60}$/.test(l.id) || !Array.isArray(l.pts) || l.pts.length < 2 || l.pts.length > 400) throw new Error("A line is damaged.");
-    return { id: l.id, kind: LINE_KINDS.includes(l.kind) ? l.kind : "track", name: String(l.name ?? "").slice(0, 120), pts: l.pts.map(p => ({ x: num(p?.x, 20000), y: num(p?.y, 20000) })) };
-  });
-}
-function cleanPaint(text) {
-  const paint = text ?? "";
-  if (typeof paint !== "string" || paint.length > 4000000 || !/^[\d:*,;-]*$/.test(paint)) throw new Error("The painted terrain data is damaged.");
-  return paint;
-}
-function cleanHexes(list) {
-  if (!Array.isArray(list) || !list.length || list.length > 60) throw new Error("Pick between 1 and 60 hexes.");
-  return list.map(h => { const i = Number(h?.i), j = Number(h?.j); if (!Number.isInteger(i) || !Number.isInteger(j)) throw new Error("A hex is damaged."); return { i, j }; });
-}
 
 /* ---------- the world map and its grid ---------- */
 function mapGeometry() {
@@ -134,7 +114,9 @@ export async function createSheet({ hexes, name, margin = MARGIN, link = true } 
     grid: { type: 2, size: PPM, distance: 1, units: "mi", alpha: 0.12 }, tokenVision: true, fog: { mode: 2 },
     environment: { globalLight: { enabled: false } }, flags: { pf2e: { rulesBasedVision: false }, [ID]: { state: { version: 1, frame, hexes: hexes.map(h => ({ ...h, center: g.hex(h).center })), rev: null } } }
   });
-  const r = await renderSheet(scene, { force: true });
+  let r;
+  try { r = await renderSheet(scene, { force: true }); }
+  catch (e) { await scene.delete().catch(() => {}); throw e; }   /* an empty sheet left behind would hold the name and block another try */
   if (link && g.meta.sceneId) await linkOnMap(scene, frame, g);
   await linkSheets();
   /* the party arrives with the land it has already walked revealed */
@@ -160,38 +142,45 @@ export async function organizeSheets() {
    sheet at the same place in the world (a landing region, plain, on the far sheet). Walking off the east edge of one sheet
    puts the party on the next sheet east, where it was heading. Teleport arrivals land just outside the landing strip, so a
    gate back the other way does not fire on arrival (checked on 14.369). */
-const GATE_W = .5, SIDES = [["east", "x1"], ["west", "x0"], ["north", "y1"], ["south", "y0"]];
-function gateRects(A, B) {
-  /* strips on sheet A's edges where sheet B continues beyond; each with the matching landing rect on B */
-  const out = [], ix0 = Math.max(A.x0, B.x0), ix1 = Math.min(A.x1, B.x1), iy0 = Math.max(A.y0, B.y0), iy1 = Math.min(A.y1, B.y1);
-  if (ix1 - ix0 < .5 || iy1 - iy0 < .5) return out;             /* the sheets do not share enough ground for a gate */
-  const shift = (edge, far) => Math.abs(edge - far) < 2 * GATE_W;  /* overlap thinner than a mile: land just past the far sheet's own gate */
-  if (B.x1 > A.x1 + 1e-6) out.push({ side: "east", gate: { x0: A.x1 - GATE_W, x1: A.x1, y0: iy0, y1: iy1 }, land: shift(A.x1, B.x0) ? { x0: B.x0 + GATE_W, x1: B.x0 + 2 * GATE_W, y0: iy0, y1: iy1 } : { x0: A.x1 - GATE_W, x1: A.x1, y0: iy0, y1: iy1 } });
-  if (B.x0 < A.x0 - 1e-6) out.push({ side: "west", gate: { x0: A.x0, x1: A.x0 + GATE_W, y0: iy0, y1: iy1 }, land: shift(A.x0, B.x1) ? { x0: B.x1 - 2 * GATE_W, x1: B.x1 - GATE_W, y0: iy0, y1: iy1 } : { x0: A.x0, x1: A.x0 + GATE_W, y0: iy0, y1: iy1 } });
-  if (B.y1 > A.y1 + 1e-6) out.push({ side: "north", gate: { x0: ix0, x1: ix1, y0: A.y1 - GATE_W, y1: A.y1 }, land: shift(A.y1, B.y0) ? { x0: ix0, x1: ix1, y0: B.y0 + GATE_W, y1: B.y0 + 2 * GATE_W } : { x0: ix0, x1: ix1, y0: A.y1 - GATE_W, y1: A.y1 } });
-  if (B.y0 < A.y0 - 1e-6) out.push({ side: "south", gate: { x0: ix0, x1: ix1, y0: A.y0, y1: A.y0 + GATE_W }, land: shift(A.y0, B.y1) ? { x0: ix0, x1: ix1, y0: B.y1 - 2 * GATE_W, y1: B.y1 - GATE_W } : { x0: ix0, x1: ix1, y0: A.y0, y1: A.y0 + GATE_W } });
-  return out;
-}
 const rectShape = (scene, r) => { const p = toScene(scene, r.x0, r.y1), q = toScene(scene, r.x1, r.y0); return { type: "rectangle", x: p.x, y: p.y, width: q.x - p.x, height: q.y - p.y, rotation: 0, hole: false }; };
 /** Rebuild the gates between every pair of sheets. Safe to run any time; it removes the old gates first. */
-export async function linkSheets() {
+const linkTurn = inTurn();
+export const linkSheets = () => linkTurn(async () => {
   if (!game.user.isGM) throw new Error("Only a GM can link sheets.");
-  const sheets = sheetScenes();
+  const sheets = sheetScenes(), frames = sheets.map(s => ({ id: s.id, frame: s.getFlag(ID, "state").frame }));
   for (const s of sheets) { const ids = s.regions.filter(r => r.getFlag(ID, "gate")).map(r => r.id); if (ids.length) await s.deleteEmbeddedDocuments("Region", ids); }
   let gates = 0;
-  for (const A of sheets) for (const B of sheets) {
-    if (A === B) continue;
-    const fa = A.getFlag(ID, "state").frame, fb = B.getFlag(ID, "state").frame;
-    for (const g of gateRects(fa, fb)) {
-      const [land] = await B.createEmbeddedDocuments("Region", [{ name: `Landing from ${A.name}`, color: "#c9a227", visibility: CONST.REGION_VISIBILITY.LAYER, shapes: [rectShape(B, g.land)], flags: { [ID]: { gate: { kind: "landing", from: A.id, side: g.side } } } }]);
-      const [gate] = await A.createEmbeddedDocuments("Region", [{ name: `${g.side[0].toUpperCase() + g.side.slice(1)} to ${B.name}`, color: "#c9a227", visibility: CONST.REGION_VISIBILITY.LAYER, shapes: [rectShape(A, g.gate)], flags: { [ID]: { gate: { kind: "gate", to: B.id, side: g.side } } } }]);
-      await gate.createEmbeddedDocuments("RegionBehavior", [{ name: `To ${B.name}`, type: "teleportToken", system: { destinations: [land.uuid], placement: "relative", snap: false, choice: false, revealed: true, transition: { type: "fade", duration: 800 } } }]);
-      gates++;
-    }
+  for (const A of sheets) for (const g of gatesOf(A.getFlag(ID, "state").frame, frames.filter(f => f.id !== A.id))) {
+    const B = game.scenes.get(g.to);
+    const [land] = await B.createEmbeddedDocuments("Region", [{ name: `Landing from ${A.name}`, color: "#c9a227", visibility: CONST.REGION_VISIBILITY.LAYER, shapes: [rectShape(B, g.land)], flags: { [ID]: { gate: { kind: "landing", from: A.id, side: g.side } } } }]);
+    const [gate] = await A.createEmbeddedDocuments("Region", [{ name: `${g.side[0].toUpperCase() + g.side.slice(1)} to ${B.name}`, color: "#c9a227", visibility: CONST.REGION_VISIBILITY.LAYER, shapes: [rectShape(A, g.gate)], flags: { [ID]: { gate: { kind: "gate", to: B.id, side: g.side } } } }]);
+    await gate.createEmbeddedDocuments("RegionBehavior", [{ name: `To ${B.name}`, type: "teleportToken", system: { destinations: [land.uuid], placement: "relative", snap: false, choice: false, revealed: true, transition: { type: "fade", duration: 800 } } }]);
+    gates++;
   }
   return { sheets: sheets.length, gates };
-}
-Hooks.on("deleteScene", (scene, opts, userId) => { if (userId === game.user.id && game.user.isGM && scene.getFlag(ID, "state")?.frame) linkSheets().catch(e => console.warn(`${ID} | gates`, e)); });
+});
+/* the World Map pin that opens a sheet, and its journal */
+const sheetEntries = id => game.journal.filter(j => j.getFlag(ID, "sheet") === id);
+const sheetLinks = id => game.scenes.map(s => [s, s.notes.filter(n => n.getFlag(ID, "sheet") === id)]).filter(([, l]) => l.length);
+const linkText = scene => `<p>@UUID[Scene.${scene.id}]{${scene.name}}</p>`;
+/* a deleted sheet takes its gates and its World Map pin with it. Its journal goes too, unless the GM has written in it. */
+Hooks.on("deleteScene", (scene, opts, userId) => {
+  if (userId !== game.user.id || !game.user.isGM || !scene.getFlag(ID, "state")?.frame) return;
+  (async () => {
+    await linkSheets();
+    for (const [s, notes] of sheetLinks(scene.id)) await s.deleteEmbeddedDocuments("Note", notes.map(n => n.id));
+    for (const j of sheetEntries(scene.id)) { const pages = j.pages.contents; if (pages.length === 1 && /^<p>@UUID\[Scene\.\w+\]\{[^}]*\}<\/p>$/.test(pages[0].text?.content?.trim() ?? "")) await j.delete(); }
+  })().catch(e => console.warn(`${ID} | sheet deleted`, e));
+});
+/* a renamed sheet: its pin, its journal and the gates that lead to it say the new name */
+Hooks.on("updateScene", (scene, change, opts, userId) => {
+  if (!("name" in change) || userId !== game.user.id || !game.user.isGM || !scene.getFlag(ID, "state")?.frame) return;
+  (async () => {
+    for (const [s, notes] of sheetLinks(scene.id)) await s.updateEmbeddedDocuments("Note", notes.map(n => ({ _id: n.id, text: scene.name })));
+    for (const j of sheetEntries(scene.id)) { await j.update({ name: scene.name }); const p = j.pages.contents[0]; if (/^<p>@UUID\[Scene\.\w+\]\{[^}]*\}<\/p>$/.test(p?.text?.content?.trim() ?? "")) await p.update({ name: scene.name, "text.content": linkText(scene) }); }
+    await linkSheets();
+  })().catch(e => console.warn(`${ID} | sheet renamed`, e));
+});
 
 /* ---------- the party marker on the World Map ----------
    The PF2e party actor's token on the World Map is the party's marker. Its members' tokens on the sheets are the party itself.
@@ -199,18 +188,27 @@ Hooks.on("deleteScene", (scene, opts, userId) => { if (userId === game.user.id &
    When the marker is dragged on the World Map onto ground some sheet covers, the members are moved there in formation,
    changing sheet if they have to. Only the active GM does the moving; echoes carry a sync flag and are ignored. */
 const SYNC = "sync", isActiveGM = () => game.users.activeGM?.id === game.user.id;
-const partyActor = () => game.actors.find(a => a.type === "party" && a.members?.length) ?? game.actors.find(a => a.type === "party");
+const partyActor = () => (game.actors.party?.members?.length ? game.actors.party : null) ?? game.actors.find(a => a.type === "party" && a.members?.length) ?? game.actors.find(a => a.type === "party");
 const memberIds = party => new Set((party?.members ?? []).map(m => m.id));
 /* pos may carry the new x/y from an update's change, which on the client that started a drag can be ahead of the document */
-const tokenCentre = (t, pos = t) => ({ x: (pos.x ?? t.x) + (t.width ?? 1) * (t.parent.grid.sizeX ?? t.parent.grid.size) / 2, y: (pos.y ?? t.y) + (t.height ?? 1) * (t.parent.grid.sizeY ?? t.parent.grid.size) / 2 });
+const tokenCentre = (t, pos = t._source ?? t) => ({ x: (pos.x ?? t.x) + (t.width ?? 1) * (t.parent.grid.sizeX ?? t.parent.grid.size) / 2, y: (pos.y ?? t.y) + (t.height ?? 1) * (t.parent.grid.sizeY ?? t.parent.grid.size) / 2 });
 const placeAt = (t, c, scene = t.parent) => ({ x: Math.round(c.x - (t.width ?? 1) * (scene.grid.sizeX ?? scene.grid.size) / 2), y: Math.round(c.y - (t.height ?? 1) * (scene.grid.sizeY ?? scene.grid.size) / 2) });
 /* the party on a sheet: its party token if it has one, else its members' tokens */
 const partyOn = (scene, party) => { const own = scene.tokens.filter(t => t.actorId === party.id); return own.length ? own : scene.tokens.filter(t => memberIds(party).has(t.actorId)); };
-const centroid = (toks, moved) => { const c = toks.map(t => tokenCentre(t, moved?.id === t.id ? moved : t)); return { x: c.reduce((a, p) => a + p.x, 0) / c.length, y: c.reduce((a, p) => a + p.y, 0) / c.length }; };
+const centroid = (toks, moved) => { const c = toks.map(t => moved?.id === t.id ? tokenCentre(t, moved) : tokenCentre(t)); return { x: c.reduce((a, p) => a + p.x, 0) / c.length, y: c.reduce((a, p) => a + p.y, 0) / c.length }; };
+/* one move at a time: dragging the whole party at once, or dragging again before the last move has settled, used to run several of these
+   side by side and could leave two markers or two party tokens */
+const partyTurn = inTurn();
 async function markerFollow(scene, moved) {
   const party = partyActor(), meta = survey(); if (!party || !meta?.sceneId) return;
   const map = game.scenes.get(meta.sceneId); if (!map) return;
-  const toks = partyOn(scene, party); if (!toks.length) return;
+  let toks = partyOn(scene, party); if (!toks.length) return;
+  /* the party token came through a gate onto a sheet that already showed one: the one that arrived is the party, the other goes */
+  if (moved?.arrived && toks.length > 1 && toks.some(t => t.id === moved.id)) {
+    const extra = toks.filter(t => t.id !== moved.id && t.actorId === party.id); toks = toks.filter(t => !extra.includes(t));
+    await new Promise(r => setTimeout(r, 400));   /* let the gate finish: it takes the token off the sheet it left only after putting it here */
+    if (extra.length) await scene.deleteEmbeddedDocuments("Token", extra.map(t => t.id), { [ID]: { [SYNC]: true } });
+  }
   const g = mapGeometry(), c = centroid(toks, moved), w = toMiles(scene, c.x, c.y), at = g.toMap(w);
   let marker = map.tokens.find(t => t.actorId === party.id);
   if (!marker) { const data = (await party.getTokenDocument({ x: 0, y: 0 })).toObject(); Object.assign(data, placeAt(data, at, map)); await map.createEmbeddedDocuments("Token", [data], { [ID]: { [SYNC]: true } }); }
@@ -222,16 +220,16 @@ async function placeParty(scene, party, at) {
   const data = (await party.getTokenDocument({ x: 0, y: 0 })).toObject(); Object.assign(data, placeAt(data, at, scene));
   await scene.createEmbeddedDocuments("Token", [data], { [ID]: { [SYNC]: true } });
 }
-/* a scene point inside one of this sheet's gate strips: a party token put there would be bounced to the next sheet */
-const inGate = (scene, p) => scene.regions.some(r => r.getFlag(ID, "gate")?.kind === "gate" && r.shapes.some(sh => sh.type === "rectangle" && p.x >= sh.x && p.x <= sh.x + sh.width && p.y >= sh.y && p.y <= sh.y + sh.height));
+/* a scene point clear of this sheet's gate strips: a party token put in one would be bounced to the next sheet, so it stands just beside it */
+const clearOfGates = (scene, p) => outside(p, scene.regions.filter(r => r.getFlag(ID, "gate")?.kind === "gate").flatMap(r => r.shapes.filter(sh => sh.type === "rectangle").map(sh => ({ x: sh.x, y: sh.y, width: sh.width, height: sh.height }))), rectOf(scene), 30);
 /** The party token is on every sheet whose ground holds the party's world point, and on no other. origin is a sheet already right. */
 async function syncPartyTokens(w, party, origin) {
   for (const s of sheetScenes()) {
     if (s === origin) continue;
     const own = s.tokens.filter(t => t.actorId === party.id), covers = inFrame(s.getFlag(ID, "state").frame, w);
     if (!covers) { if (own.length) await s.deleteEmbeddedDocuments("Token", own.map(t => t.id), { [ID]: { [SYNC]: true } }); continue; }
-    const at = toScene(s, w.x, w.y);
-    if (inGate(s, at)) continue;
+    const at = clearOfGates(s, toScene(s, w.x, w.y));
+    if (!at) continue;
     if (!own.length) { await placeParty(s, party, at); continue; }
     const pos = placeAt(own[0], at);
     if (Math.abs(pos.x - own[0].x) >= 1 || Math.abs(pos.y - own[0].y) >= 1) await own[0].update(pos, { animate: false, [ID]: { [SYNC]: true } });
@@ -244,16 +242,17 @@ async function placePartyOnNewSheet(scene) {
   const marker = game.scenes.get(meta.sceneId)?.tokens.find(t => t.actorId === party.id); if (!marker) return false;
   const w = mapGeometry().toWorld(tokenCentre(marker)); if (!inFrame(scene.getFlag(ID, "state").frame, w)) return false;
   if (scene.tokens.some(t => t.actorId === party.id)) return false;
-  await placeParty(scene, party, toScene(scene, w.x, w.y)); return true;
+  await placeParty(scene, party, clearOfGates(scene, toScene(scene, w.x, w.y)) ?? toScene(scene, w.x, w.y)); return true;
 }
-async function partyFollowMarker(marker, pos) {
+async function partyFollowMarker(marker, pos, prefer = null) {
   const party = partyActor(), meta = survey(); if (!party || !meta?.sceneId || marker.parent.id !== meta.sceneId || marker.actorId !== party.id) return;
   const g = mapGeometry(), w = g.toWorld(tokenCentre(marker, pos)), ids = memberIds(party);
-  const sheets = sheetScenes(), here = sheets.filter(s => inFrame(s.getFlag(ID, "state").frame, w)); if (!here.length) return;   /* dropped on ground no sheet covers */
+  const sheets = sheetScenes(), here = sheets.filter(s => inFrame(s.getFlag(ID, "state").frame, w));
+  if (!here.length) return syncPartyTokens(w, party);   /* ground no sheet covers: the party token leaves the sheets, the members' own tokens stay where they are */
   /* the members go to one sheet: the covering sheet they are already on, else the active scene, else the nearest-centred */
   const near = s => { const f = s.getFlag(ID, "state").frame; return Math.hypot((f.x0 + f.x1) / 2 - w.x, (f.y0 + f.y1) / 2 - w.y); };
   const members = sheets.flatMap(s => s.tokens.filter(t => ids.has(t.actorId)).map(t => ({ t, s })));
-  const target = here.find(s => members.some(m => m.s === s)) ?? here.find(s => s.active) ?? here.slice().sort((a, b) => near(a) - near(b))[0];
+  const target = here.find(s => s.id === prefer) ?? here.find(s => members.some(m => m.s === s)) ?? here.find(s => s.active) ?? here.slice().sort((a, b) => near(a) - near(b))[0];
   const dest = toScene(target, w.x, w.y);
   /* members keep their offsets from the party token on their own sheet (or from their centre), measured before anything moves */
   /* a marker drag gathers the party: a member more than half a mile from the party token is pulled in to half a mile, same bearing */
@@ -274,6 +273,9 @@ async function partyFollowMarker(marker, pos) {
       if (owners.length) await target.pullUsers?.(owners);
     }
   }
+  /* with only the party token on the sheets there are no members to move, but their players still follow it off a sheet it has left */
+  const left = members.length ? [] : game.users.filter(u => u.active && !u.isGM && sheets.some(s => s.id === u.viewedScene && !here.includes(s)) && party.members.some(a => a.testUserPermission(u, "OWNER")));
+  if (left.length) await target.pullUsers?.(left);
 }
 /* which way the party last travelled (world miles, unit vector), so Fight Here can bring them in on the edge they came from.
    Foundry's moveToken hook carries where a move started and ended; the active GM keeps the heading. */
@@ -288,12 +290,12 @@ Hooks.on("moveToken", (tok, mv, opts) => {
 Hooks.on("updateToken", (tok, change, opts) => {
   if (!isActiveGM() || opts?.[ID]?.[SYNC] || !("x" in change || "y" in change)) return;
   const pos = { id: tok.id, x: change.x ?? tok.x, y: change.y ?? tok.y };
-  const task = tok.parent.getFlag(ID, "state")?.frame ? markerFollow(tok.parent, pos) : partyFollowMarker(tok, pos);
-  task.catch(e => console.warn(`${ID} | party marker`, e));
+  if (!isPartyTok(tok)) return;
+  partyTurn(() => tok.parent.getFlag(ID, "state")?.frame ? markerFollow(tok.parent, pos) : partyFollowMarker(tok, pos)).catch(e => console.warn(`${ID} | party marker`, e));
 });
 Hooks.on("createToken", (tok, opts) => {   /* a member arriving on a sheet through a gate */
-  if (!isActiveGM() || opts?.[ID]?.[SYNC] || !tok.parent.getFlag(ID, "state")?.frame) return;
-  markerFollow(tok.parent).catch(e => console.warn(`${ID} | party marker`, e));
+  if (!isActiveGM() || opts?.[ID]?.[SYNC] || !tok.parent.getFlag(ID, "state")?.frame || !isPartyTok(tok)) return;
+  partyTurn(() => markerFollow(tok.parent, { id: tok.id, x: tok.x, y: tok.y, arrived: true })).catch(e => console.warn(`${ID} | party marker`, e));
 });
 
 /** A pin on the World Map that opens the sheet. */
@@ -301,12 +303,12 @@ async function linkOnMap(scene, frame, g) {
   const map = game.scenes.get(g.meta.sceneId); if (!map) return;
   const c = g.toMap({ x: (frame.x0 + frame.x1) / 2, y: (frame.y0 + frame.y1) / 2 });
   const entry = await JournalEntry.create({ name: scene.name, folder: (await pinFolder()).id, ownership: { default: 0 }, flags: { [ID]: { managed: true, sheet: scene.id } },
-    pages: [{ name: scene.name, type: "text", text: { content: `<p>@UUID[Scene.${scene.id}]{${scene.name}}</p>`, format: 1 } }] });
+    pages: [{ name: scene.name, type: "text", text: { content: linkText(scene), format: 1 } }] });
   await map.createEmbeddedDocuments("Note", [{ x: Math.round(c.x), y: Math.round(c.y), entryId: entry.id, text: scene.name, global: true, iconSize: 32, fontSize: 12, textColor: "#ffffff", texture: { src: `modules/${ID}/icons/site.svg` }, flags: { [ID]: { sheet: scene.id }, "more-pin-options": PIN_STYLE } }]);
 }
 
 /** Draw a sheet's land from the world data. Skips the image when nothing that shapes land has changed. */
-export async function renderSheet(scene, { force = false } = {}) {
+export async function renderSheet(scene, { force = false, changed } = {}) {
   if (!game.user.isGM) throw new Error("Only a GM can update the map.");
   const st = scene.getFlag(ID, "state"); if (!st?.frame) throw new Error("That scene is not a sheet.");
   const w = world(), { meta, data } = await loadSurvey();
@@ -325,7 +327,7 @@ export async function renderSheet(scene, { force = false } = {}) {
     await scene.levels.contents[0].update({ background: { src: `${up.path}?v=${rev}` } });
     map = { fingerprint: R.fingerprint, bytes: blob.size, rev, slot };
   }
-  const pins = await syncPins(scene, w.pins.filter(p => inFrame(st.frame, p)));
+  const pins = await syncPins(scene, w.pins.filter(p => inFrame(st.frame, p)), changed);
   await scene.setFlag(ID, "state", { ...st, renderKey: key, rev: map.rev ?? st.rev, slot: map.slot ?? st.slot, fingerprint: map.fingerprint, slice: slice.data, sliceSea: slice.sea ?? null, sliceMass: slice.mass ?? null, sliceBox: { x0: slice.x0, y1: slice.y1, w: slice.w, h: slice.h } });
   if (canvas.scene?.id === scene.id) queueLayout();
   return { map, pins };
@@ -335,16 +337,20 @@ export async function renderSheet(scene, { force = false } = {}) {
 async function pinFolder() {
   return game.folders.find(f => f.type === "JournalEntry" && f.name === PIN_FOLDER) ?? Folder.create({ name: PIN_FOLDER, type: "JournalEntry" });
 }
-async function syncPins(scene, pins) {
+/* changed: ids of pins whose name or "players know it" has just been changed in the world data. Only theirs is written to the journal, so a
+   pin the GM has revealed (or renamed) in Foundry isn't hidden again by the next redraw. */
+async function syncPins(scene, pins, changed = new Set()) {
   const notes = scene.notes.contents, seen = new Set(), creates = [], updates = [], folder = await pinFolder();
+  const entryFor = async p => game.journal.find(j => j.getFlag(ID, "pinId") === p.id) ?? await JournalEntry.create({ name: p.name, folder: folder.id, ownership: { default: p.known ? 1 : 0 }, flags: { [ID]: { managed: true, pinId: p.id } }, pages: [{ name: p.name, type: "text", text: { content: "", format: 1 } }] });
   for (const p of pins) {
     seen.add(p.id);
     const note = notes.find(n => n.getFlag(ID, "pinId") === p.id), at = toScene(scene, p.x, p.y);
     if (note) {
-      updates.push({ _id: note.id, ...at, text: p.name, "texture.src": p.icon || KIND_ICON[p.kind] });
-      if (note.entry?.getFlag(ID, "managed")) await note.entry.update({ name: p.name, "ownership.default": p.known ? 1 : 0 });
+      const lost = !note.entry;   /* its journal was deleted: make it again, or the pin would lose its "only the GM sees this" */
+      updates.push({ _id: note.id, ...at, text: p.name, "texture.src": p.icon || KIND_ICON[p.kind], ...(lost ? { entryId: (await entryFor(p)).id } : {}) });
+      if (!lost && changed.has(p.id) && note.entry.getFlag(ID, "managed")) await note.entry.update({ name: p.name, "ownership.default": p.known ? 1 : 0 });
     } else {
-      const entry = game.journal.find(j => j.getFlag(ID, "pinId") === p.id) ?? await JournalEntry.create({ name: p.name, folder: folder.id, ownership: { default: p.known ? 1 : 0 }, flags: { [ID]: { managed: true, pinId: p.id } }, pages: [{ name: p.name, type: "text", text: { content: "", format: 1 } }] });
+      const entry = await entryFor(p);
       creates.push({ ...at, entryId: entry.id, text: p.name, global: true, iconSize: 180, fontSize: 48, textColor: "#ffffff", textAnchor: CONST.TEXT_ANCHOR_POINTS.BOTTOM, texture: { src: p.icon || KIND_ICON[p.kind] }, flags: { [ID]: { pinId: p.id }, "more-pin-options": PIN_STYLE } });
     }
   }
@@ -355,34 +361,40 @@ async function syncPins(scene, pins) {
   if (canvas.scene?.id === scene.id) for (const n of canvas.notes.placeables) await n.draw();
   return { created: creates.length, updated: updates.length, removed: removed.length };
 }
-/* A pin dragged on any sheet moves in the world, and so on every other sheet that shows it. */
-Hooks.on("updateNote", async (doc, change, opts, userId) => {
-  if (opts.lssSync || !game.users.activeGM?.isSelf || !("x" in change || "y" in change)) return;
+/* A pin dragged on any sheet moves in the world, and so on every other sheet that shows it. Several dragged at once are taken one after
+   another, each on top of what the last one saved. */
+const pinTurn = inTurn();
+Hooks.on("updateNote", (doc, change, opts, userId) => {
+  if (opts.lssSync || !game.users.activeGM?.isSelf || !game.users.get(userId)?.isGM || !("x" in change || "y" in change)) return;
   const pinId = doc.getFlag(ID, "pinId"), scene = doc.parent; if (!pinId || !scene?.getFlag(ID, "state")?.frame) return;
-  const w = world(), pin = w.pins.find(p => p.id === pinId); if (!pin) return;
-  const m = toMiles(scene, doc.x, doc.y); if (Math.abs(m.x - pin.x) < .001 && Math.abs(m.y - pin.y) < .001) return;
-  pin.x = m.x; pin.y = m.y; await saveWorld(w);
-  for (const other of sheetScenes()) if (other.id !== scene.id) await syncPins(other, w.pins.filter(p => inFrame(other.getFlag(ID, "state").frame, p)));
+  const at = toMiles(scene, doc.x, doc.y);
+  pinTurn(async () => {
+    const w = world(), pin = w.pins.find(p => p.id === pinId); if (!pin) return;
+    if (Math.abs(at.x - pin.x) < .001 && Math.abs(at.y - pin.y) < .001) return;
+    pin.x = at.x; pin.y = at.y; await saveWorld(w);
+    for (const other of sheetScenes()) if (other.id !== scene.id) await syncPins(other, w.pins.filter(p => inFrame(other.getFlag(ID, "state").frame, p)));
+    if (pin.kind === "village") ui.notifications.info(`${pin.name} moved. The land around a village depends on where it stands: "Redraw all sheets" in the Survey Sheet window brings it up to date.`);
+  }).catch(e => { console.error(e); ui.notifications.error(`The pin's new place couldn't be saved: ${e.message}`); });
 });
 
 /* ---------- the two jobs the Survey Sheet artifact uses ---------- */
 /** Take sheet data (pins, lines, paint, seed) into the world and redraw the sheets it changes. */
 export async function applySheet(raw, sceneArg) {
   if (!game.user.isGM) throw new Error("Only a GM can update the map.");
-  if (busy) throw new Error("An update is already running.");
-  busy = true;
-  try {
-    if (!raw || typeof raw !== "object") throw new Error("That isn't Survey Sheet data.");
-    const w = world();
-    if (raw.seed !== undefined) { const seed = Number(raw.seed); if (!Number.isInteger(seed)) throw new Error("The seed must be a whole number."); w.seed = seed; }
-    if (raw.pins !== undefined) w.pins = cleanPins(raw.pins);
-    if (raw.lines !== undefined) w.lines = cleanLines(raw.lines);
-    if (raw.paint !== undefined) w.paint = cleanPaint(raw.paint);
-    await saveWorld(w);
+  if (!raw || typeof raw !== "object") throw new Error("That isn't Survey Sheet data.");
+  const next = {};
+  if (raw.seed !== undefined) { if (!/^-?\d{1,10}$/.test(String(raw.seed))) throw new Error("The seed must be a whole number."); next.seed = Number(raw.seed); }
+  if (raw.pins !== undefined) next.pins = cleanPins(raw.pins);
+  if (raw.lines !== undefined) next.lines = cleanLines(raw.lines);
+  if (raw.paint !== undefined) next.paint = cleanPaint(raw.paint);
+  if (!Object.keys(next).length) throw new Error("That isn't Survey Sheet data: it has no pins, lines, paint or seed.");
+  return exclusive(async () => {
+    const changed = await pinTurn(async () => { const w = world(), old = new Map(w.pins.map(p => [p.id, p])); await saveWorld({ ...w, ...next });
+      return new Set((next.pins ?? []).filter(p => { const o = old.get(p.id); return o && (o.known !== p.known || o.name !== p.name); }).map(p => p.id)); });
     const scenes = sceneArg ? [sceneArg] : sheetScenes(), results = [];
-    for (const s of scenes) results.push({ scene: s.id, name: s.name, ...(await renderSheet(s)) });
+    for (const s of scenes) results.push({ scene: s.id, name: s.name, ...(await renderSheet(s, { changed })) });
     return { ok: true, sheets: results };
-  } finally { busy = false; }
+  });
 }
 /** Everything the Survey Sheet artifact needs to show and edit a sheet. */
 export function exportSheet(sceneArg) {
@@ -415,7 +427,7 @@ function setPicking(on) {
     if (ev.button !== 0 || !isWorldMap(canvas.scene) || ui.controls.tool?.name !== "pickHexes") return;
     const o = canvas.grid.getOffset(ev.getLocalPosition(canvas.stage)), k = pickKey(o);
     if (picked.has(k)) picked.delete(k); else picked.set(k, { i: o.i, j: o.j });
-    drawPicked();
+    drawPicked(); refreshPanel();
     ui.notifications.info(`${picked.size} hex${picked.size === 1 ? "" : "es"} picked. Use the Survey Sheet window to make the sheet.`);
   };
   canvas.stage.on("pointerdown", pickHandler);
@@ -540,47 +552,50 @@ function setEncPlacing(on) {
     if (ev.button !== 0 || ui.controls.tool?.name !== "encounterHere" || busy) return;
     const scene = canvas.scene; let w = worldPointAt(scene, ev.getLocalPosition(canvas.stage));
     if (!w) return ui.notifications.warn("Click on an overland sheet or the World Map.");
-    const g = await groundAt(scene, w); w = g.at;
-    await runEncounter(scene, w, { ...g, nearby: nearbyEncounters(w) });
+    await exclusive(async () => { const g = await groundAt(scene, w); w = g.at; await runEncounter(scene, w, { ...g, nearby: nearbyEncounters(w) }); }).catch(e => ui.notifications.error(e.message));
   };
   canvas.stage.on("pointerdown", encHandler);
 }
 /* encounter maps already covering a spot (centre within 300 ft), nearest first */
 function nearbyEncounters(w, ft = 300) {
-  return game.scenes.filter(s => s.getFlag(ID, "encounter")).map(s => { const st = s.getFlag(ID, "encounter"); return { id: s.id, name: s.name, ft: Math.round(Math.hypot(st.cx - w.x, st.cy - w.y) * FT_PER_MI) }; })
+  return game.scenes.filter(s => s.getFlag(ID, "encounter")?.rev).map(s => { const st = s.getFlag(ID, "encounter"); return { id: s.id, name: s.name, ft: Math.round(Math.hypot(st.cx - w.x, st.cy - w.y) * FT_PER_MI) }; })
     .filter(n => n.ft <= ft).sort((a, b) => a.ft - b.ft).slice(0, 4);
 }
 /* the dialog, then build a new map or open one that's there already */
 async function runEncounter(scene, w, g) {
   const opts = await askEncounter(scene, w, g); if (!opts) return;
   const place = opts.place && opts.place !== "none" ? opts.place : null;
-  busy = true; let note = null;
+  let note = null;
   try {
     if (opts.reuse) {
       const s = game.scenes.get(opts.reuse); if (!s) throw new Error("That encounter map is gone.");
-      const n = place ? await placeMembers(s, place) : 0; await s.view();
-      ui.notifications.info(`Opened ${s.name}${n ? `, ${n} party member${n > 1 ? "s" : ""} placed` : ""}.`);
+      const n = place ? await placeMembers(s, place) : null; await s.view();
+      ui.notifications.info(`Opened ${s.name}${n?.placed ? `, ${n.placed} party member${n.placed > 1 ? "s" : ""} placed` : ""}.`); warnShort(n);
     } else {
       note = ui.notifications.info("Drawing the encounter map… about 15 seconds.", { permanent: true });
       const tune = Object.fromEntries(TUNE_LABELS.map(([k]) => [k, (k === "decay" ? -1 : 1) * (Number(opts[`tune_${k}`]) || 0) / 100]));   /* Growth runs lush to the right: stored as decay, flipped */
       const r = await createEncounter({ x: w.x, y: w.y, from: scene.id, name: opts.name, cols: opts.cols, rows: opts.rows, party: false, placement: place, view: true, tune, notes: opts.notes });
-      ui.notifications.info(`Made ${r.name}: ${r.cols}×${r.rows} squares${r.members ? `, party placed` : ""}${r.features.length ? `, with ${r.features.join(", ")}` : ""}. It's in the Encounter Maps folder.`);
+      ui.notifications.info(`Made ${r.name}: ${r.cols}×${r.rows} squares${r.members ? `, ${r.members} party member${r.members > 1 ? "s" : ""} placed` : ""}${r.features.length ? `, with ${r.features.join(", ")}` : ""}. It's in the Encounter Maps folder.`);
+      warnShort(r.party);
+      if (r.inWater.length) ui.notifications.warn(`No dry ground on this map for: ${r.inWater.join(", ")}. ${r.inWater.length > 1 ? "They stand" : "It stands"} in the water.`, { permanent: true });
       if (r.unknown.length) ui.notifications.warn(`Not built yet (kept on the scene for Claude): ${r.unknown.join("; ")}`, { permanent: true });
     }
     ui.controls.activate({ control: CONTROL, tool: "select" });
   } catch (e) { ui.notifications.error(e.message); console.error(e); }
-  finally { busy = false; if (note) ui.notifications.remove?.(note); }
+  finally { if (note) ui.notifications.remove?.(note); }
 }
 /* Fight Here: a map where the party is now, the party on the edge they came in by (changeable in the dialog) */
-async function fightHere() {
-  if (busy) return;
+const warnShort = n => { if (n && n.placed < n.wanted) ui.notifications.warn(`Only ${n.placed} of ${n.wanted} party members fit on open ground. Drag the rest on from the Actors tab.`, { permanent: true }); };
+const fightHere = () => exclusive(async () => {
   const at = partyWorldPoint(); if (!at) return ui.notifications.warn("Couldn't find the party: put the party token on a sheet or the World Map.");
   const scene = game.scenes.get(at.from) ?? canvas.scene, w = { x: +at.x.toFixed(4), y: +at.y.toFixed(4) };
   const g = await groundAt(scene, w).catch(() => ({}));
   await runEncounter(scene, w, { ...g, at: w, moved: 0, water: null, fight: true, place: "edge", nearby: nearbyEncounters(w) });
-}
+});
 
 /* ---------- GM window ---------- */
+let panel = null;
+const refreshPanel = () => { if (panel?.rendered) panel.render(); };
 class SheetPanel extends foundry.applications.api.ApplicationV2 {
   static DEFAULT_OPTIONS = { id: "lss-panel", classes: ["lss-panel"], window: { title: "Survey Sheet", resizable: true }, position: { width: 480, height: "auto" } };
   async _renderHTML() {
@@ -613,30 +628,35 @@ class SheetPanel extends foundry.applications.api.ApplicationV2 {
       <div class="lss-status" id="lss-status" role="status"></div>`;
     return el;
   }
+  /* the window is drawn again as hexes are picked, scenes change and jobs finish; what was typed, pasted or reported stays */
   _replaceHTML(result, content) {
+    for (const id of ["#lss-name", "#lss-paste"]) { const was = content.querySelector(id); if (was) result.querySelector(id).value = was.value; }
     content.replaceChildren(result);
-    const status = t => { result.querySelector("#lss-status").textContent = t; };
-    const run = async (fn, done) => { status("Working…"); try { status(await fn()); if (done) this.render(); } catch (e) { status(e instanceof SyntaxError ? "That isn't Survey Sheet data. Copy it from the sheet again." : e.message); } };
+    result.querySelector("#lss-status").textContent = this.statusText ?? "";
+    const status = t => { this.statusText = t; const el = this.element?.querySelector("#lss-status"); if (el) el.textContent = t; };
+    const run = async (fn, done) => { if (busy) return status(BUSY); status("Working…"); try { status(await fn()); if (done) this.render(); } catch (e) { status(e instanceof SyntaxError ? "That isn't Survey Sheet data. Copy it from the sheet again." : e.message); } };
     const on = (sel, fn) => result.querySelector(sel).addEventListener("click", fn);
-    on('[data-do="origin"]', () => run(async () => {
+    on('[data-do="origin"]', () => run(() => exclusive(async () => {
       const n = canvas.notes.controlled[0]; if (!n) throw new Error("Select a pin on this map first.");
+      const have = sheetScenes().length;   /* every sheet, pin, line and explored mile is counted from the origin */
+      if (world().origin && have && !await foundry.applications.api.DialogV2.confirm({ window: { title: "Move the world origin?" }, content: `<p>${have} sheet${have === 1 ? " is" : "s are"} already measured from the old origin. After the next survey, every sheet, pin, creek and road, and everything the party has explored, will sit on different ground.</p>` }).catch(() => false)) return "The origin stays where it was.";
       const o = await setWorldOrigin(canvas.scene, n.document.x, n.document.y); return `Origin set at ${n.document.text} (${o.x}, ${o.y}).`;
-    }, true));
-    on('[data-do="survey"]', () => run(async () => { const m = await surveyWorldMap(canvas.scene, f => status(`Surveying… ${Math.round(f * 100)}%`)); return `Surveyed ${m.w} by ${m.h} miles.`; }, true));
-    on('[data-do="make"]', () => run(async () => {
-      const r = await createSheet({ hexes: [...picked.values()], name: result.querySelector("#lss-name").value });
-      picked.clear(); drawPicked();
+    }), true));
+    on('[data-do="survey"]', () => run(() => exclusive(async () => { const m = await surveyWorldMap(canvas.scene, f => status(`Surveying… ${Math.round(f * 100)}%`)); return `Surveyed ${m.w} by ${m.h} miles.`; }), true));
+    on('[data-do="make"]', () => run(() => exclusive(async () => {
+      const name = this.element.querySelector("#lss-name"), r = await createSheet({ hexes: [...picked.values()], name: name.value });
+      picked.clear(); drawPicked(); name.value = "";
       if (ui.controls.tool?.name === "pickHexes") ui.controls.activate({ control: CONTROL, tool: "select" });   /* leave the pick tool so pins can be dragged again */
       return `Made ${r.name}.`;
-    }, true));
-    on('[data-do="encParty"]', () => run(async () => { status("Drawing the encounter map… about 15 seconds."); const r = await createEncounter({ view: true }); return `Made ${r.name} with ${r.members} party member${r.members === 1 ? "" : "s"}. It opened for you only; activate it to bring the players.`; }));
-    on('[data-do="link"]', () => run(async () => { const r = await linkSheets(); return `${r.gates} gate${r.gates === 1 ? "" : "s"} between ${r.sheets} sheet${r.sheets === 1 ? "" : "s"}.`; }));
-    on('[data-do="organize"]', () => run(async () => { const r = await organizeSheets(); return `${r.moved} sheet${r.moved === 1 ? "" : "s"} moved into ${r.folder}.`; }, true));
-    on('[data-do="refresh"]', () => run(async () => { const r = await renderSheet(canvas.scene, { force: true }); return `Redrawn (${Math.round((r.map.bytes || 0) / 1024)} KB).`; }));
-    on('[data-do="refreshAll"]', () => run(async () => { let n = 0; for (const s of sheetScenes()) { await renderSheet(s); n++; } return `Checked ${n} sheet${n === 1 ? "" : "s"}.`; }));
-    on('[data-do="explore"]', () => run(async () => { const r = await syncExploration(); return `Read ${r.harvested} changed area${r.harvested === 1 ? "" : "s"}; revealed on ${r.restored.filter(x => x[1]).length} scene${r.restored.filter(x => x[1]).length === 1 ? "" : "s"}.`; }, true));
-    on('[data-do="apply"]', () => run(async () => { const r = await applySheet(JSON.parse(result.querySelector("#lss-paste").value)); return `Updated ${r.sheets.length} sheet${r.sheets.length === 1 ? "" : "s"}.`; }));
-    on('[data-do="copy"]', () => run(async () => { const t = JSON.stringify(exportSheet(canvas.scene)); const area = result.querySelector("#lss-paste"); area.value = t; area.select(); await navigator.clipboard?.writeText(t); return "Copied. If pasting doesn't work, copy the text in the box."; }));
+    }), true));
+    on('[data-do="encParty"]', () => run(() => exclusive(async () => { status("Drawing the encounter map… about 15 seconds."); const r = await createEncounter({ view: true }); return `Made ${r.name} with ${r.members}${r.party && r.party.placed < r.party.wanted ? ` of ${r.party.wanted}` : ""} party member${r.members === 1 ? "" : "s"}. It opened for you only; activate it to bring the players.`; })));
+    on('[data-do="link"]', () => run(() => exclusive(async () => { const r = await linkSheets(); return `${r.gates} gate${r.gates === 1 ? "" : "s"} between ${r.sheets} sheet${r.sheets === 1 ? "" : "s"}.`; })));
+    on('[data-do="organize"]', () => run(() => exclusive(async () => { const r = await organizeSheets(); return `${r.moved} sheet${r.moved === 1 ? "" : "s"} moved into ${r.folder}.`; }), true));
+    on('[data-do="refresh"]', () => run(() => exclusive(async () => { const r = await renderSheet(canvas.scene, { force: true }); return `Redrawn (${Math.round((r.map.bytes || 0) / 1024)} KB).`; })));
+    on('[data-do="refreshAll"]', () => run(() => exclusive(async () => { let n = 0; for (const s of sheetScenes()) { await renderSheet(s); n++; } return `Checked ${n} sheet${n === 1 ? "" : "s"}.`; })));
+    on('[data-do="explore"]', () => run(() => exclusive(async () => { const r = await syncExploration(); return `Read ${r.harvested} changed area${r.harvested === 1 ? "" : "s"}; revealed on ${r.restored.filter(x => x[1]).length} scene${r.restored.filter(x => x[1]).length === 1 ? "" : "s"}.`; }), true));
+    on('[data-do="apply"]', () => run(async () => { const r = await applySheet(JSON.parse(this.element.querySelector("#lss-paste").value)); return `Updated ${r.sheets.length} sheet${r.sheets.length === 1 ? "" : "s"}.`; }));
+    on('[data-do="copy"]', () => run(async () => { const t = JSON.stringify(exportSheet(canvas.scene)); const area = this.element.querySelector("#lss-paste"); area.value = t; area.select(); await navigator.clipboard?.writeText(t); return "Copied. If pasting doesn't work, copy the text in the box."; }));
   }
 }
 
@@ -694,6 +714,7 @@ function queueLayout() {
   layoutQueued = true;
   requestAnimationFrame(() => { layoutQueued = false; layoutPins(); drawPicked(); });
 }
+Hooks.on("canvasReady", () => { refreshPanel(); });
 for (const hook of ["canvasReady", "canvasPan", "drawNote", "refreshNote", "createNote", "updateNote", "deleteNote"]) Hooks.on(hook, queueLayout);
 
 /* ---------- encounter maps ----------
@@ -716,14 +737,6 @@ async function encounterInput(cx, cy, cols, rows) {
   const w = world(), { meta, data } = await loadSurvey(), m = Math.max(cols, rows) * SQ_FT / FT_PER_MI / 2 + 1.5;
   return { seed: w.seed, slice: surveySlice(data, meta, { x0: cx - m, x1: cx + m, y0: cy - m, y1: cy + m }), paint: w.paint, lines: w.lines, pins: w.pins };
 }
-/* squares of one cost as rectangles: runs along each row, merged down while the run below matches */
-function costRects(costs, cols, rows, want) {
-  const runs = [];
-  for (let j = 0; j < rows; j++) for (let i = 0; i < cols;) { if (costs[j * cols + i] !== want) { i++; continue; } let e = i; while (e < cols && costs[j * cols + e] === want) e++; runs.push({ i, e, j, h: 1 }); i = e; }
-  const out = [];
-  for (const r of runs) { const up = out.find(o => o.i === r.i && o.e === r.e && o.j + o.h === r.j); if (up) up.h++; else out.push({ ...r }); }
-  return out;
-}
 /* ---------- the calendar: where in the year and the day we are ----------
    Simple Calendar (Reborn) when it is running, so the world's own months and seasons count; the coldest day is the middle of
    its Winter season. Without it, the Gregorian year with the coldest day on 20 January. */
@@ -743,24 +756,13 @@ function calendarNow() {
   const t = new Date(wt * 1000), start = Date.UTC(t.getUTCFullYear(), 0, 1), doy = (t - start) / 864e5;
   return { yearFrac: (((doy - 20) / 365) % 1 + 1) % 1, hour: t.getUTCHours() + t.getUTCMinutes() / 60, label: t.toISOString().slice(0, 10), source: "world clock" };
 }
-/* Day length from latitude and date. World y (miles north of the origin) is taken as latitude 45° at the origin, rising to
-   70° where snow reaches the sea 1,150 miles north. The solstices fall about ten days before the coldest and warmest days. */
-function sunTimes(yearFrac, y) {
-  const lat = Math.max(-80, Math.min(80, 45 + y / 1150 * 25)) * Math.PI / 180, dec = -23.44 * Math.cos(2 * Math.PI * (yearFrac + 10 / 365)) * Math.PI / 180;
-  const ch = -Math.tan(lat) * Math.tan(dec), h0 = ch <= -1 ? Math.PI : ch >= 1 ? 0 : Math.acos(ch), day = 24 * h0 / Math.PI;
-  return { sunrise: 12 - day / 2, sunset: 12 + day / 2, day };
-}
-/* Darkness at an hour: day 0, night .95, an hour of twilight either side of sunrise and sunset. */
-function darknessAt(hour, sun) {
-  if (sun.day >= 23.99) return 0; if (sun.day <= .01) return .95;
-  const tw = (h, edge) => Math.max(0, Math.min(1, (h - edge) / 1 + .5));
-  const light = Math.min(tw(hour, sun.sunrise), 1 - tw(hour, sun.sunset));
-  return +(.95 * (1 - light)).toFixed(3);
-}
+/* The darkness this module last set is kept on the scene (`dark`). If the scene has another value now, the GM has set it by hand (a storm, a
+   cave) and it is left alone, until they put it back near what the clock says. */
 async function syncEncounterDarkness(scenes = game.scenes.filter(s => s.getFlag(ID, "encounter"))) {
   const now = calendarNow();
-  for (const s of scenes) { const st = s.getFlag(ID, "encounter"), dk = darknessAt(now.hour, sunTimes(now.yearFrac, st.cy));
-    if (Math.abs((s.environment?.darknessLevel ?? 0) - dk) >= .02) await s.update({ "environment.darknessLevel": dk }, { [ID]: { [SYNC]: true } }); }
+  for (const s of scenes) { const st = s.getFlag(ID, "encounter"), was = s.getFlag(ID, "dark"), is = s.environment?.darknessLevel ?? 0, dk = darknessAt(now.hour, sunTimes(now.yearFrac, st.cy));
+    if (Number.isFinite(was) && Math.abs(is - was) > .011 && Math.abs(is - dk) > .05) continue;
+    if (Math.abs(is - dk) >= .02 || !Number.isFinite(was)) await s.update({ "environment.darknessLevel": dk, [`flags.${ID}.dark`]: dk }, { [ID]: { [SYNC]: true } }); }
 }
 Hooks.on("updateWorldTime", () => { if (isActiveGM()) syncEncounterDarkness().catch(e => console.warn(`${ID} | darkness`, e)); });
 
@@ -771,10 +773,12 @@ Hooks.on("updateWorldTime", () => { if (isActiveGM()) syncEncounterDarkness().ca
     every document change comes first, and the one update that causes the redraw comes last.
     grow (from extendEncounter): { state: new position and size, dims: the scene rectangle after the resize, shift: moves what the GM placed }.
     reason ("build", "redraw" or "extend") goes out with the encounterDrawn hook. */
-async function drawEncounterScene(scene, { grow = null, reason = "redraw" } = {}) {
-  const st = { ...scene.getFlag(ID, "encounter"), ...grow?.state }, { cx, cy, cols, rows, tune } = st;
+async function drawEncounterScene(scene, { grow = null, patch = null, reason = "redraw" } = {}) {
+  const st = { ...scene.getFlag(ID, "encounter"), ...grow?.state, ...patch }, { cx, cy, cols, rows, tune } = st;
   const cal = calendarNow(), plan = planEncounter(await encounterInput(cx, cy, cols, rows), { cx, cy, cols, rows, tune, yearFrac: cal.yearFrac, features: st.features ?? [], cover: st.cover ?? null });
-  const ground = drawEncounter(plan, "real", ENC_PX, "ground"), canopy = drawEncounter(plan, "real", ENC_PX, "canopy");
+  /* where features that had to step off water ended up, so the next draw and every reader puts them on the same spot */
+  st.features = (st.features ?? []).map((f, i) => { const at = plan.placed[i]?.at; return at ? { ...f, at: { x: +at.x.toFixed(6), y: +at.y.toFixed(6) } } : f; });
+  const ground = drawEncounter(plan, ENC_PX, "ground"), canopy = drawEncounter(plan, ENC_PX, "canopy");
   const rev = foundry.utils.randomID(6), slot = st.slot === "a" ? "b" : "a";
   const g = await uploadCanvas(ground, `${scene.id}-enc-${slot}.webp`), c = await uploadCanvas(canopy, `${scene.id}-enc-${slot}-canopy.webp`);
   const d = grow?.dims ?? scene.dimensions, ox = d.sceneX, oy = d.sceneY, ppf = ENC_PX / SQ_FT;
@@ -834,7 +838,7 @@ async function drawEncounterScene(scene, { grow = null, reason = "redraw" } = {}
   /* other modules' map reads are stale now. Fires on the drawing client only; other clients compare the rev in the scene flag */
   Hooks.callAll(`${ID}.encounterDrawn`, scene, { rev, reason });
   const sea = plan.season;
-  return { date: cal.label, season: { warmth: +sea.T.toFixed(2), leaf: +sea.leaf.toFixed(2), autumn: +sea.autumn.toFixed(2), snow: +sea.snow.toFixed(2) }, darkness: scene.environment?.darknessLevel, trees: plan.feats.trees.length, brush: plan.feats.brush.length, walls: walls.length, difficult: costs.filter(v => v === 1).length, deep: costs.filter(v => v === 2).length, bytes: g.bytes + c.bytes };
+  return { date: cal.label, season: { warmth: +sea.T.toFixed(2), leaf: +sea.leaf.toFixed(2), autumn: +sea.autumn.toFixed(2), snow: +sea.snow.toFixed(2) }, darkness: scene.environment?.darknessLevel, trees: plan.feats.trees.length, brush: plan.feats.brush.length, walls: walls.length, inWater: plan.placed.filter(f => f.wet).map(f => f.kind), difficult: costs.filter(v => v === 1).length, deep: costs.filter(v => v === 2).length, bytes: g.bytes + c.bytes };
 }
 /** Add features to an existing encounter map from notes ("a pond in the north-east") and redraw it. Unknown parts are kept. */
 export async function addEncounterNotes(scene, notes) {
@@ -842,8 +846,8 @@ export async function addEncounterNotes(scene, notes) {
   const st = scene?.getFlag(ID, "encounter"); if (!st) throw new Error("That scene is not an encounter map.");
   const parsed = parseNotes(notes), wmi = st.cols * SQ_FT / FT_PER_MI, hmi = st.rows * SQ_FT / FT_PER_MI;
   const add = parsed.features.map(f => ({ kind: f.kind, x: +(st.cx - wmi / 2 + f.fx * wmi).toFixed(5), y: +(st.cy + hmi / 2 - f.fy * hmi).toFixed(5), size: f.size, ang: f.ang, text: f.text, ...(f.fire ? { fire: f.fire } : {}) }));
-  await scene.setFlag(ID, "encounter", { ...st, features: [...(st.features ?? []), ...add], notes: [st.notes, notes].filter(Boolean).join("; ").slice(0, 4000), unknown: [...(st.unknown ?? []), ...parsed.unknown] });
-  const r = await drawEncounterScene(scene);
+  /* saved with the drawing, not before it: a draw that fails must not leave the notes on the scene, to be added twice by the next try */
+  const r = await drawEncounterScene(scene, { patch: { features: [...(st.features ?? []), ...add], notes: [st.notes, notes].filter(Boolean).join("; ").slice(0, 4000), unknown: [...(st.unknown ?? []), ...parsed.unknown] } });
   return { added: add.map(f => f.kind), unknown: parsed.unknown, ...r };
 }
 /* where the party is in the world: its token on the active sheet, else its marker on the World Map */
@@ -866,15 +870,18 @@ export async function createEncounter({ x, y, cols = 40, rows = 40, name, from, 
   /* notes: known features go on the map (kept in world miles), anything else is kept for Claude */
   const parsed = parseNotes(notes ?? ""), wmi = cols * SQ_FT / FT_PER_MI, hmi = rows * SQ_FT / FT_PER_MI;
   const features = parsed.features.map(f => ({ kind: f.kind, x: +(at.x - wmi / 2 + f.fx * wmi).toFixed(5), y: +(at.y + hmi / 2 - f.fy * hmi).toFixed(5), size: f.size, ang: f.ang, text: f.text, ...(f.fire ? { fire: f.fire } : {}) }));
-  const src = game.scenes.get(at.from), cover = src ? await sheetCover(src, at.x, at.y, ENC_MAX, ENC_MAX) : null;   /* room to extend */
+  /* the trees the sheet's picture shows: the sheet it was asked for on, or, from the World Map, any sheet covering the spot */
+  const src = game.scenes.get(at.from), pic = src?.getFlag(ID, "state")?.frame ? src : sheetScenes().find(s => inFrame(s.getFlag(ID, "state").frame, at)), cover = pic ? await sheetCover(pic, at.x, at.y, ENC_MAX, ENC_MAX) : null;   /* room to extend */
   name = String(name ?? "").trim().slice(0, 120) || `Encounter: ${src?.name ?? "the wilds"} (${at.x.toFixed(2)}, ${at.y.toFixed(2)})`;
   const scene = await Scene.create({ name, folder: (await encFolder()).id, navigation: false, width: cols * ENC_PX, height: rows * ENC_PX, padding: 0.1,
     grid: { type: CONST.GRID_TYPES.SQUARE, size: ENC_PX, distance: SQ_FT, units: "ft", alpha: 0.18 }, tokenVision: true, fog: { mode: 2 },
     environment: { globalLight: { enabled: true, darkness: { min: 0, max: .5 } } }, flags: { pf2e: { syncDarkness: "disabled" }, [ID]: { encounter: { version: 1, cx: at.x, cy: at.y, cols, rows, from: at.from ?? null, tune: tune ?? null, features, notes: String(notes ?? "").slice(0, 2000), unknown: parsed.unknown, cover } } } });
-  const drawn = await drawEncounterScene(scene, { reason: "build" });
-  const mode = placement ?? (party ? "middle" : null), members = mode ? await placeMembers(scene, mode) : 0;
+  let drawn;
+  try { drawn = await drawEncounterScene(scene, { reason: "build" }); }
+  catch (e) { await scene.delete().catch(() => {}); throw e; }   /* no half-built map left to be offered next time */
+  const mode = placement ?? (party ? "middle" : null), crew = mode ? await placeMembers(scene, mode) : null;
   if (activate) await scene.activate(); else if (view) await scene.view();
-  return { ok: true, scene: scene.id, name: scene.name, at, cols, rows, members, features: features.map(f => f.kind), unknown: parsed.unknown, ...drawn };
+  return { ok: true, scene: scene.id, name: scene.name, at, cols, rows, members: crew?.placed ?? 0, party: crew, features: features.map(f => f.kind), unknown: parsed.unknown, ...drawn };
 }
 /** Grow an encounter map at one edge by some squares. The land is fixed to the world, so what is already there stays put;
     everything placed by hand (tokens, notes, drawings, templates, lights and walls you added) is shifted with it. */
@@ -919,18 +926,12 @@ export async function returnFromEncounter(scene, { activate = true, removeTokens
   if (!marker) throw new Error("The World Map isn't there.");
   const pos = placeAt(marker, g.toMap(w));
   await marker.update(pos, { animate: false, [ID]: { [SYNC]: true } });
-  await partyFollowMarker(marker, { id: marker.id, ...pos });
-  const sheet = sheetScenes().find(s => inFrame(s.getFlag(ID, "state").frame, w) && s.tokens.some(t => ids.has(t.actorId))) ?? sheetScenes().find(s => inFrame(s.getFlag(ID, "state").frame, w));
+  await partyTurn(() => partyFollowMarker(marker, { id: marker.id, ...pos }, st.from));   /* back to the sheet the fight was started from, where sheets overlap */
+  const from = game.scenes.get(st.from), fromFrame = from?.getFlag(ID, "state")?.frame;
+  const sheet = fromFrame && inFrame(fromFrame, w) ? from : sheetScenes().find(s => inFrame(s.getFlag(ID, "state").frame, w) && s.tokens.some(t => ids.has(t.actorId))) ?? sheetScenes().find(s => inFrame(s.getFlag(ID, "state").frame, w));
   if (removeTokens && toks.length) await scene.deleteEmbeddedDocuments("Token", toks.map(t => t.id), { [ID]: { [SYNC]: true } });
   if (activate) await (sheet ?? map).activate();
   return { at: { x: +w.x.toFixed(3), y: +w.y.toFixed(3) }, to: (sheet ?? map).name, removed: removeTokens ? toks.length : 0 };
-}
-/* the square a party arriving at this map starts from: on the edge they came in by, from the last heading; south if unknown */
-function entrySquare(st, hd) {
-  let ex = hd ? -hd.x : 0, ey = hd ? hd.y : 1;   /* scene y runs south; they came from behind their heading */
-  const n = Math.hypot(ex, ey) || 1; ex /= n; ey /= n;
-  const k = Math.min(Math.abs(ex) > 1e-3 ? (st.cols / 2 - 3) / Math.abs(ex) : 1e9, Math.abs(ey) > 1e-3 ? (st.rows / 2 - 3) / Math.abs(ey) : 1e9);
-  return { ci: Math.round(Math.floor(st.cols / 2) + ex * k), cj: Math.round(Math.floor(st.rows / 2) + ey * k), ex, ey };
 }
 /** What is on an encounter map, as plain data for other modules: the same plan the picture was drawn from, with no names and no
     pins. null if the scene isn't an encounter map. Walls and regions on the scene stay the truth for what a GM can edit. */
@@ -965,27 +966,25 @@ export const partyPoint = () => partyWorldPoint();
 /* the party's members around the middle of the map, on open squares, in a loose ring */
 /* mode "middle" (ambush: the party in the centre) or "edge" (arriving: on the edge they came in by, from the last heading; south if unknown) */
 async function placeMembers(scene, mode = "middle") {
-  const party = partyActor(); if (!party) return 0;
+  const party = partyActor(); if (!party) return { placed: 0, wanted: 0 };
   const st = scene.getFlag(ID, "encounter"), d = scene.dimensions, actors = party.members.filter(a => !scene.tokens.some(t => t.actorId === a.id));
-  const blocked = new Set(scene.regions.filter(r => r.getFlag(ID, "enc")).flatMap(r => r.shapes.flatMap(sh => { const out = []; for (let x = sh.x; x < sh.x + sh.width; x += ENC_PX) for (let y = sh.y; y < sh.y + sh.height; y += ENC_PX) out.push(`${x},${y}`); return out; })));
-  /* never on top of a token already there (a monster placed before the party arrives) */
-  const taken = new Set(scene.tokens.contents.flatMap(t => { const out = []; for (let a = 0; a < Math.ceil(t.width); a++) for (let b = 0; b < Math.ceil(t.height); b++) out.push(`${Math.round((t.x - d.sceneX) / ENC_PX) + a},${Math.round((t.y - d.sceneY) / ENC_PX) + b}`); return out; }));
-  const { ci, cj } = mode === "edge" ? entrySquare(st, game.settings.get(ID, "heading")) : { ci: Math.floor(st.cols / 2), cj: Math.floor(st.rows / 2) }, spots = [];
-  for (let ring = 0; spots.length < actors.length && ring < 12; ring++) for (let di = -ring; di <= ring; di++) for (let dj = -ring; dj <= ring; dj++) {
-    if (Math.max(Math.abs(di), Math.abs(dj)) !== ring || spots.length >= actors.length) continue;
-    if (ci + di < 0 || cj + dj < 0 || ci + di >= st.cols || cj + dj >= st.rows) continue;
-    const x = d.sceneX + (ci + di) * ENC_PX, y = d.sceneY + (cj + dj) * ENC_PX; if (!blocked.has(`${x},${y}`) && !taken.has(`${ci + di},${cj + dj}`) && !spots.some(s => Math.abs(s.x - x) < ENC_PX * 2 && Math.abs(s.y - y) < ENC_PX * 2)) spots.push({ x, y });
-  }
-  const data = [];
-  for (let k = 0; k < actors.length && k < spots.length; k++) { const t = (await actors[k].getTokenDocument({ x: 0, y: 0 })).toObject(); Object.assign(t, spots[k]); data.push(t); }
+  const sq = (x, y) => [Math.round((x - d.sceneX) / ENC_PX), Math.round((y - d.sceneY) / ENC_PX)], squares = (i, j, w, h) => { const out = []; for (let a = 0; a < w; a++) for (let b = 0; b < h; b++) out.push(`${i + a},${j + b}`); return out; };
+  const terrain = cost => new Set(scene.regions.filter(r => r.getFlag(ID, "enc") === "terrain" && r.behaviors.some(b => (b.system?.difficulties?.walk ?? 2) === cost)).flatMap(r => r.shapes.flatMap(sh => squares(...sq(sh.x, sh.y), Math.round(sh.width / ENC_PX), Math.round(sh.height / ENC_PX)))));
+  /* never on top of a token already there (a monster placed before the party arrives), nor inside a trunk, a wall or a rock */
+  const taken = new Set(scene.tokens.contents.flatMap(t => squares(...sq(t.x, t.y), Math.ceil(t.width), Math.ceil(t.height))));
+  const walls = scene.walls.filter(w => w.move).map(w => ({ c: [(w.c[0] - d.sceneX) / ENC_PX, (w.c[1] - d.sceneY) / ENC_PX, (w.c[2] - d.sceneX) / ENC_PX, (w.c[3] - d.sceneY) / ENC_PX], ring: !!w.getFlag(ID, "enc") && w.dir === CONST.EDGE_DIRECTIONS.LEFT }));
+  const { ci, cj } = mode === "edge" ? entrySquare(st, game.settings.get(ID, "heading")) : { ci: Math.floor(st.cols / 2), cj: Math.floor(st.rows / 2) };
+  const toks = []; for (const a of actors) toks.push((await a.getTokenDocument({ x: 0, y: 0 })).toObject());
+  const spots = partySpots({ cols: st.cols, rows: st.rows, ci, cj, sizes: toks.map(t => Math.max(t.width ?? 1, t.height ?? 1)), walls, slow: terrain(2), deep: terrain(3), taken });
+  const data = toks.map((t, k) => spots[k] && Object.assign(t, { x: d.sceneX + spots[k].i * ENC_PX, y: d.sceneY + spots[k].j * ENC_PX })).filter(Boolean);
   if (data.length) await scene.createEmbeddedDocuments("Token", data, { [ID]: { [SYNC]: true } });
-  return data.length;
+  return { placed: data.length, wanted: actors.length };
 }
 
 /* ---------- start ---------- */
 Hooks.once("init", () => {
   game.settings.register(ID, "world", { scope: "world", config: false, type: Object, default: WORLD_DEFAULT });
-  game.settings.register(ID, "sheetNav", { name: "Show sheets in the navigation bar", hint: "Off keeps the bar to the World Map and the active sheet; sheets stay in the Overland Sheets folder of the Scenes tab.", scope: "world", config: true, type: Boolean, default: false, onChange: () => organizeSheets().catch(() => {}) });
+  game.settings.register(ID, "sheetNav", { name: "Show sheets in the navigation bar", hint: "Off keeps the bar to the World Map and the active sheet; sheets stay in the Overland Sheets folder of the Scenes tab.", scope: "world", config: true, type: Boolean, default: false, onChange: () => { if (isActiveGM()) organizeSheets().catch(e => ui.notifications.error(e.message)); } });
   game.settings.register(ID, "survey", { scope: "world", config: false, type: Object, default: null });
   game.settings.register(ID, "heading", { scope: "world", config: false, type: Object, default: null });
   game.settings.register(ID, "explored", { scope: "world", config: false, type: Object, default: { version: 1, chunks: {}, harvested: {} } });
@@ -997,14 +996,14 @@ async function askExtend() {
     <div class="form-group"><label>Edge</label><select name="side"><option value="north">North (top)</option><option value="east" selected>East (right)</option><option value="south">South (bottom)</option><option value="west">West (left)</option></select></div>
     <div class="form-group"><label>Squares to add</label><input type="number" name="squares" value="10" min="1" max="60"></div>` }).catch(() => null);
   if (!o) return;
-  const note = ui.notifications.info("Extending the map… about 15 seconds.", { permanent: true });
-  try { const r = await extendEncounter(scene, o.side, o.squares); ui.notifications.info(`Now ${r.cols}×${r.rows} squares.`); } finally { ui.notifications.remove?.(note); }
+  const note = busy ? null : ui.notifications.info("Extending the map… about 15 seconds.", { permanent: true });
+  try { await exclusive(async () => { const r = await extendEncounter(scene, o.side, o.squares); ui.notifications.info(`Now ${r.cols}×${r.rows} squares.`); }); } finally { if (note) ui.notifications.remove?.(note); }
 }
 async function askReturn() {
   const scene = canvas.scene; if (!scene?.getFlag(ID, "encounter")) throw new Error("Open an encounter map first.");
   const ok = await foundry.applications.api.DialogV2.confirm({ window: { title: "Back to the overland" }, content: "<p>Move the party back to the overland sheet at this spot, make that sheet active, and remove the party's tokens from this encounter map?</p>" }).catch(() => false);
   if (!ok) return;
-  const r = await returnFromEncounter(scene); ui.notifications.info(`The party is back on ${r.to}.`);
+  const r = await exclusive(() => returnFromEncounter(scene)); ui.notifications.info(`The party is back on ${r.to}.`);
 }
 /* A safety net for what the drawing order can't reach: a client that is mid-redraw for its own reasons (joining, changing scene)
    when a region is created still draws it twice. The copy is the one that isn't the document's object any more. Destroying a
@@ -1034,11 +1033,14 @@ Hooks.on("getSceneControlButtons", controls => {
       encounterHere: { name: "encounterHere", title: "Encounter Map Here (click a spot on a sheet or the World Map)", icon: "fa-solid fa-chess-board", order: 3, onChange: (ev, active) => setEncPlacing(active) },
       extendMap: { name: "extendMap", title: "Extend this encounter map at an edge", icon: "fa-solid fa-expand-arrows-alt", button: true, order: 4, onChange: () => askExtend().catch(e => ui.notifications.error(e.message)) },
       backOverland: { name: "backOverland", title: "Back to the overland (party returns to the sheet at this spot)", icon: "fa-solid fa-person-walking-arrow-right", button: true, order: 5, onChange: () => askReturn().catch(e => ui.notifications.error(e.message)) },
-      surveySheet: { name: "surveySheet", title: "Survey Sheet window", icon: "fa-solid fa-sliders", button: true, order: 6, onChange: () => new SheetPanel().render(true) }
+      surveySheet: { name: "surveySheet", title: "Survey Sheet window", icon: "fa-solid fa-sliders", button: true, order: 6, onChange: () => { (panel ??= new SheetPanel()).render({ force: true }); } }
     } };
 });
 Hooks.once("ready", () => {
   game.modules.get(ID).api = { applySheet, exportSheet, createSheet, renderSheet, linkSheets, organizeSheets, placePartyOnNewSheet, createEncounter, drawEncounterScene, readEncounterMap, readLand, landSchema: LAND_SCHEMA, worldPoint, partyPoint, addEncounterNotes, extendEncounter, returnFromEncounter, surveyWorldMap, setWorldOrigin, harvestScene, restoreScene, syncExploration, exploredArea, renderMap, world, picked, PPM, CELL };
   /* the active GM quietly keeps the world record up to date from whatever sheet the party is on */
-  if (game.user.isGM) setInterval(() => { const s = game.scenes.active; if (s?.getFlag(ID, "state")?.frame && game.users.activeGM?.isSelf) harvestScene(s).catch(() => {}); }, 120000);
+  if (game.user.isGM) setInterval(async () => {
+    if (!game.users.activeGM?.isSelf) return; const party = partyActor();
+    for (const s of sheetScenes()) if (s.active || party && partyOn(s, party).length) await harvestScene(s).catch(e => console.warn(`${ID} | exploration not read on ${s.name}`, e));
+  }, 120000);
 });

@@ -43,46 +43,77 @@ const EVERGREEN = new Set(["pine", "hemlock"]), OPEN_FEATS = ["clearing", "camp"
 /* ---------- placed features, from plain-language notes ----------
    "a pond in the north-east, a stand of dead trees, and a cave entrance on the west side". Each part is matched to a known
    feature and an optional place on the map; anything not recognised is returned so it can be passed to Claude. */
-export const FEATURES = {
-  lake: { r: 55, words: /\blakes?\b|\bmere\b|\bloch\b/ }, pond: { r: 24, words: /\bponds?\b|\bpools?\b|\btarns?\b|\bspring\b/ },
+export const FEATURES = {   /* looked up in this order, so the words that can mean two things ("dead", "fallen", "stones") come last */
+  lake: { r: 55, words: /\blakes?\b|\bmere\b|\bloch\b/ }, pond: { r: 24, words: /\bponds?\b|\bpools?\b|\btarns?\b|\bsprings\b|\b(?:a|the|hot|cold|small|little|tiny|large|big|fresh|clear|natural|mountain|forest|hidden|sacred)\s+spring\b(?!\s+(?:flowers?|blossoms?|growth|grass|day|morning|evening|night|rain|thaw))/ },
   stream: { r: 0, words: /\bstreams?\b|\bbrooks?\b|\bcreeks?\b|\brivulet\b|\bbeck\b/ },
   river: { r: 0, words: /\brivers?\b/ },   /* deep, flowing water across the map (Rhea, 2026-11-09); a stream stays shallow */
-  fallen: { r: 0, words: /\bfallen\b|\btoppled\b|\bgiant log\b|\bdowned tree\b|\bdeadfall\b/ },
-  dead: { r: 42, words: /\bdead\b|\bsnags?\b|\bblight(ed)?\b|\bdying\b|\bwithered\b|\brotten\b/ },
-  clearing: { r: 38, words: /\bclearing\b|\bglade\b|\bmeadow\b|\bopen ground\b/ },
+  stones: { r: 28, words: /\bstanding stones?\b|\bstone circles?\b|\bmenhirs?\b|\bmonoliths?\b|\bcairns?\b|\bdolmens?\b/ },
+  ruins: { r: 30, words: /\bruins?\b|\bruined\b|\bfoundations?\b|\bcrumbling\b|\bold walls?\b|\bwatchtower\b|\b(?:fallen|broken|collapsed|toppled)\s+(?:\w+\s+)?(?:walls?|towers?|buildings?|house|hut|cottage|keep)\b/ },
+  camp: { r: 22, words: /\bcamp(?:s|sites?|fires?)?\b|\bfire ?pit\b|\bbonfire\b/ },
   cave: { r: 26, words: /\bcaves?\b|\bcavern\b|\bden\b|\btunnel\b|\bgrotto\b|\bmine entrance\b/ },
-  stones: { r: 28, words: /\bstanding stones?\b|\bstone circle\b|\bmenhirs?\b|\bmonoliths?\b|\bcairns?\b|\bdolmen\b/ },
-  ruins: { r: 30, words: /\bruins?\b|\bruined\b|\bfoundations?\b|\bcrumbling\b|\bold walls?\b|\bwatchtower\b/ },
-  camp: { r: 22, words: /\bcamp(site|fire)?\b|\bfire ?pit\b|\bbonfire\b/ },
-  outcrop: { r: 20, words: /\boutcrop\b|\bcrag\b|\btor\b|\brock face\b|\bcliff\b|\bledge\b/ },
-  boulders: { r: 32, words: /\bboulders?\b|\brock field\b|\bscree\b|\brocks\b|\bstones\b/ }
+  outcrop: { r: 20, words: /\boutcrops?\b|\bcrag\b|\btor\b|\brock face\b|\bcliff\b|\bledge\b/ },
+  boulders: { r: 32, words: /\bboulders?\b|\brock field\b|\bscree\b|\brocks\b|\bstones\b/ },
+  clearing: { r: 38, words: /\bclearings?\b|\bglades?\b|\bmeadow\b|\bopen ground\b/ },
+  fallen: { r: 0, words: /\bfallen\b|\btoppled\b|\bgiant log\b|\bdowned tree\b|\bdeadfall\b/ },
+  dead: { r: 42, words: /\bdead\b|\bsnags?\b|\bblight(?:ed)?\b|\bdying\b|\bwithered\b|\brotten\b/ }
 };
-const PLACE_WORDS = [[/north[ -]?east|\bne\b/, [.78, .22]], [/north[ -]?west|\bnw\b/, [.22, .22]], [/south[ -]?east|\bse\b/, [.78, .78]], [/south[ -]?west|\bsw\b/, [.22, .78]],
+const PLACE_WORDS = [[/north[ -]?east|\bne\b|\b(?:top|upper)[ -]right\b/, [.78, .22]], [/north[ -]?west|\bnw\b|\b(?:top|upper)[ -]left\b/, [.22, .22]],
+  [/south[ -]?east|\bse\b|\b(?:bottom|lower)[ -]right\b/, [.78, .78]], [/south[ -]?west|\bsw\b|\b(?:bottom|lower)[ -]left\b/, [.22, .78]],
   [/\bnorth/, [.5, .2]], [/\bsouth/, [.5, .8]], [/\beast/, [.8, .5]], [/\bwest/, [.2, .5]], [/\bcent(er|re)\b|\bmiddle\b/, [.5, .5]]];
 const SPOTS = [[.3, .3], [.7, .7], [.7, .3], [.3, .7], [.5, .22], [.22, .5], [.78, .5], [.5, .78]];
-const FACING = [[/facing north|opens? north|north[- ]facing/, -Math.PI / 2], [/facing south|opens? south|south[- ]facing/, Math.PI / 2], [/facing east|opens? east|east[- ]facing/, 0], [/facing west|opens? west|west[- ]facing/, Math.PI]];
+/* which way something faces, and which way water runs. Both are read first and taken out, so a direction is never also read as a place:
+   "a cave entrance on the west side facing east" stands in the west (it used to land in the east) */
+const DIRW = "(?:north|south)(?:[- ]?(?:east|west))?|east|west";
+const FACE_RE = new RegExp(`\\b(?:facing|faces|(?:mouth|entrance)\\s+to|open(?:s|ing)?(?:\\s+(?:to(?:wards?)?|on))?)\\s+(?:the\\s+)?(${DIRW})(?:ern|wards?)?\\b|\\b(${DIRW})[- ]facing\\b`);
+const TO = "(?:\\s+to\\s+(?:the\\s+)?|-to-|[ -])";
+const RUN_RE = new RegExp(`\\b(?:running|runs|flowing|flows)\\s+(?:from\\s+)?(?:the\\s+)?(${DIRW})(?:wards?)?(?:\\s*(?:to|-)\\s*(?:the\\s+)?(?:${DIRW}))?\\b|\\b(?:from\\s+)?(?:the\\s+)?(?:(north|n)${TO}(?:south|s)|(?:south|s)${TO}(north|n)|(?:east|e)${TO}(?:west|w)|(?:west|w)${TO}(?:east|e))\\b`);
+/* a compass word as an angle on the map: 0 east, a quarter turn is south (scene y runs south) */
+const angleOf = d => Math.atan2(/south/.test(d) ? 1 : /north/.test(d) ? -1 : 0, /east/.test(d) ? 1 : /west/.test(d) ? -1 : 0);
+/* words that only say where, how big or which way: a phrase of nothing else belongs to the feature before it ("a lake, in the north") */
+const WHERE_ONLY = new RegExp(`^(?:(?:it|its|is|are|in|on|at|to|by|near|toward|towards|the|a|very|far|side|edge|corner|half|end|part|map|of|middle|cent(?:er|re)|top|bottom|upper|lower|left|right|small|little|tiny|large|big|huge|facing|opening|opens?|running|flowing|from|(?:${DIRW})(?:ern|wards?)?|n[ew]|s[ew])(?:[\\s-]+|$))+$`);
+const COUNT = { two: 2, "2": 2, "a pair of": 2, "a couple of": 2, three: 3, "3": 3, four: 4, "4": 4 }, COUNT_RE = /\b(two|three|four|2|3|4|a pair of|a couple of)\s/;
 /* a campsite's fire (Rhea, 2026-11-15, from the live test: Notion's camps can have none or a dead one): "lit" (the default),
    "cold" (a dead fire: grey ash and charred wood, no light) or "none" (no fire at all, only the camp) */
 const FIRE_NONE = /\b(?:no|without)\s+(?:a\s+)?(?:camp)?fire(?:\s?pit)?\b|\bunlit\b|\bfireless\b/;
-const FIRE_COLD = /\b(?:cold|dead|burnt[- ]out|burned[- ]out|extinguished|doused)\s+(?:camp)?fire(?:\s?pit)?\b|\bfire\s+(?:is\s+|has\s+)?(?:gone\s+|burned\s+|burnt\s+)?out\b|\bcold\s+camp(?:site)?\b|\bashes\b/;
+const FIRE_COLD = /\b(?:cold|dead|burnt[- ]out|burned[- ]out|extinguished|doused)\s+(?:camp)?fire(?:\s?pit)?\b|\bfire\s+(?:is\s+|has\s+)?(?:gone\s+|burned\s+|burnt\s+)?out\b|\b(?:cold|burnt[- ]out|burned[- ]out)\s+camp(?:site)?\b|\bashes\b/;
 /** Read notes into features placed by map fraction (fx east, fy south, 0..1). Returns { features, unknown }. */
 export function parseNotes(text) {
   /* "a campsite with a cold fire" is one feature, not a campsite and a stray "fire" */
   const FP = "(?:an?\\s+|the\\s+)?(?:no|cold|dead|burnt[- ]out|burned[- ]out|extinguished|doused|lit|burning|roaring|blazing)\\s+fire(?:\\s?pit)?\\b";
   const joined = String(text ?? "").toLowerCase().replace(new RegExp(`(camp(?:site|fire)?\\b[^,;\\n]*?)\\s*(?:[,;]|\\b(?:with|and|plus|also)\\b)\\s*(${FP})(?:\\s*[,;](?=\\s*(?:in|at|on|by|near|to|facing)\\b))?`, "g"), "$1 $2");
-  const parts = joined.split(/[;,\n]|\band\b|\bplus\b|\balso\b|\bwith\b/).map(t => t.trim()).filter(t => t.length > 1);
+  /* one phrase can name two things ("a campsite near a pond"): cut it there, but only where the words after name a feature of their own */
+  const kindOf = t => FIRE_COLD.test(t) || FIRE_NONE.test(t) && /\bcamp/.test(t) ? "camp"   /* "dead" must not make a dead campfire a stand of dead trees */
+    : Object.keys(FEATURES).find(k => FEATURES[k].words.test(t));
+  const cut = t => { const m = /\b(?:next to|near|beside|by|across|over|along|around|above|below|under|behind|surrounded by|leading to)\b/g; let r;
+    while ((r = m.exec(t))) { const a = t.slice(0, r.index).trim(), b = t.slice(r.index + r[0].length).trim(); if (a.length > 1 && kindOf(b)) return [{ t: a, by: true }, ...cut(b)]; } return [{ t }]; };
+  const parts = [];
+  for (const t of joined.split(/[;,\n]|\band\b|\bplus\b|\balso\b|\bwith\b/).map(t => t.trim()).filter(t => t.length > 1)) {
+    const last = parts[parts.length - 1];
+    if (last && kindOf(last.t) && !kindOf(t) && WHERE_ONLY.test(t)) last.t += ` ${t}`; else parts.push(...cut(t)); }
   const features = [], unknown = []; let spot = 0;
-  for (const part of parts) {
-    const campy = FIRE_COLD.test(part) || FIRE_NONE.test(part) && /\bcamp/.test(part);   /* "dead" must not make a dead campfire a stand of dead trees */
-    const kind = campy ? "camp" : Object.keys(FEATURES).find(k => FEATURES[k].words.test(part));
-    if (!kind) { unknown.push(part); continue; }
-    const place = PLACE_WORDS.find(([re]) => re.test(part.replace(/facing \w+|opens? \w+|\w+[- ]facing/, "")));
-    let [fx, fy] = place ? place[1] : SPOTS[spot++ % SPOTS.length];
-    if (/\bedge\b|\bborder\b|\bfar\b/.test(part) && place) { fx = .5 + (fx - .5) * 1.5; fy = .5 + (fy - .5) * 1.5; }
-    const size = /\bsmall\b|\blittle\b|\btiny\b/.test(part) ? .65 : /\bhuge\b|\bgiant\b|\bvast\b|\benormous\b/.test(part) && kind !== "fallen" ? 1.8 : /\blarge\b|\bbig\b|\bwide\b/.test(part) ? 1.4 : 1;
-    const face = FACING.find(([re]) => re.test(part));
-    const ang = face ? face[1] : /north[- ]?south|n-s|running north|running south/.test(part) ? Math.PI / 2 : /east[- ]?west|e-w|running east|running west/.test(part) ? 0 : null;
-    features.push({ kind, fx: Math.max(.05, Math.min(.95, fx)), fy: Math.max(.05, Math.min(.95, fy)), size, ang, text: part, ...(kind === "camp" ? { fire: FIRE_NONE.test(part) ? "none" : FIRE_COLD.test(part) ? "cold" : "lit" } : {}) });
+  for (const [n, { t: part, by }] of parts.entries()) {
+    const kind = kindOf(part);
+    if (!kind || kind !== "camp" && /^(?:there (?:is|are) )?(?:no|not|without)\b/.test(part)) { unknown.push(part); continue; }   /* "no ponds" asks for none; it is handed back, not built */
+    const face = part.match(FACE_RE), run = part.match(RUN_RE), sizeText = part.replace(/\w+-wide\b/, "");
+    const rest = part.replace(FACE_RE, " ").replace(RUN_RE, " "), place = PLACE_WORDS.find(([re]) => re.test(rest));
+    let ang = null;
+    if (face) ang = angleOf(face[1] ?? face[2]);
+    else if (run?.[1]) ang = angleOf(run[1]);
+    else if (run) ang = run[2] || run[3] ? Math.PI / 2 : 0;
+    const size = /\bsmall\b|\blittle\b|\btiny\b/.test(part) ? .65 : /\bhuge\b|\bgiant\b|\bvast\b|\benormous\b/.test(part) && kind !== "fallen" ? 1.8 : /\blarge\b|\bbig\b|\bwide\b/.test(sizeText) ? 1.4 : 1;
+    /* "two ponds" makes two; "three standing stones" or "two boulders" is still one group */
+    const many = ["stones", "boulders", "dead"].includes(kind) ? 1 : COUNT[part.match(COUNT_RE)?.[1]] ?? 1;
+    /* "a campsite near a pond": with no place of its own, it goes where the thing it is near goes (built things then step off the water) */
+    const hostPart = by && !place ? parts[n + 1]?.t.replace(FACE_RE, " ").replace(RUN_RE, " ") : null, hostPlace = hostPart && PLACE_WORDS.find(([re]) => re.test(hostPart));
+    for (let q = 0; q < many; q++) {
+      let [fx, fy] = (place ?? hostPlace)?.[1] ?? SPOTS[(hostPart ? spot : spot++) % SPOTS.length];
+      if (/\bedge\b|\bborder\b|\bfar\b/.test(rest) && place) { fx = .5 + (fx - .5) * 1.5; fy = .5 + (fy - .5) * 1.5; }
+      if (many > 1 && place) { fx += (q - (many - 1) / 2) * .22 * (Math.abs(fx - .5) > .25 && Math.abs(fy - .5) < .1 ? 0 : 1); if (Math.abs(fx - .5) > .25 && Math.abs(fy - .5) < .1) fy += (q - (many - 1) / 2) * .22; }
+      fx = Math.max(.05, Math.min(.95, fx)); fy = Math.max(.05, Math.min(.95, fy));
+      /* a cave with no direction opens toward the middle of the map it is made on; kept here, so growing the map doesn't turn it */
+      const a = ang ?? (kind === "cave" ? Math.atan2(.5 - fy, .5 - fx) : null);
+      features.push({ kind, fx, fy, size, ang: a, text: part, ...(kind === "camp" ? { fire: FIRE_NONE.test(part) ? "none" : FIRE_COLD.test(part) ? "cold" : "lit" } : {}) });
+    }
   }
   return { features, unknown };
 }
@@ -161,8 +192,9 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
     return Math.hypot(du, dv) / (f.r * lob * (.62 + n * .76)); };
   const inF = (kinds, u, v, k = 1) => FT.some(f => kinds.includes(f.kind) && f.r > 0 && fdist(f, u, v) < k);
   for (const f of FT) if (f.kind === "stream") {   /* a stream across the whole map through the spot */
-    const a = f.ang ?? (hash(f.i, 3, s + 711) * Math.PI), L0 = Math.max(Wft, Hft) * 1.2, pts = [];
-    for (let k = -6; k <= 6; k++) { const d = k / 6 * L0; pts.push(W(f.u + Math.cos(a) * d, f.v + Math.sin(a) * d)); }
+    const a = f.ang ?? (hash(f.i, 3, s + 711) * Math.PI), pts = [];
+    /* laid out in fixed world feet round its spot, long enough to cross the biggest map, so it stays put when the map grows */
+    for (let k = -23; k <= 23; k++) { const d = k * 40; pts.push(W(f.u + Math.cos(a) * d, f.v + Math.sin(a) * d)); }
     lines.push({ id: `feat-stream-${f.i}`, kind: "creek", pts: meander(pts, .16, 3, s + 720 + f.i).map(p => L(p.x, p.y)) });
   }
   for (const f of FT) if (f.kind === "river") lines.push({ id: `feat-river-${f.i}`, kind: "river", w: f.size ?? 1, pts: riverCourse(f) });
@@ -218,21 +250,38 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
   /* close-range wander: the line is read through a slow warp, so creeks and tracks bend every few dozen feet */
   const wob = (u, v, amp, sc, k) => { const gx = x0 * FT_PER_MI + u, gy = y1 * FT_PER_MI - v; return [u + (fbm(gx / sc, gy / sc, 3, s + k) - .5) * 2 * amp, v + (fbm(gx / sc, gy / sc, 3, s + k + 5) - .5) * 2 * amp]; };
   const lineDist = (l, u, v) => { let best = 1e9; for (let i = 1; i < l.pts.length; i++) best = Math.min(best, segDist(u, v, l.pts[i - 1], l.pts[i])); return best; };
+  /* the lakes and sea of the land itself (surveyed or painted water): the ground's own ragged edge smoothed into a shoreline, shallow for
+     the first ~20 ft and swimming depth past ~40. Read on a 4-ft world lattice, so it stays put when the map grows. Until 0.16.0 this
+     ground came out as dry grass. */
+  const hasOpen = (() => { const c = Math.ceil(.4 / CELL); for (let j = Math.floor(land.j1 - y1 * inv) - c, j1_ = Math.floor(land.j1 - (y1 - hmi) * inv) + c; j <= j1_; j++) for (let i = Math.floor(x0 * inv) - land.i0 - c, i1_ = Math.floor((x0 + wmi) * inv) - land.i0 + c; i <= i1_; i++) if (T_[j * GW + i] === T.water && i >= 0 && i < GW && j >= 0 && j < GH) return true; return false; })();
+  const OW = 4, owT = new Map(), owS = new Map(), owKey = (i, j) => i * 4194304 + j;
+  const owAt = (i, j) => { const k = owKey(i, j); let v = owT.get(k); if (v === undefined) owT.set(k, v = +(terrainAt(i * OW / FT_PER_MI, j * OW / FT_PER_MI) === T.water)); return v; };
+  const owShare = (i, j) => { const k = owKey(i, j); let v = owS.get(k); if (v !== undefined) return v; let n = 0, f = 0;
+    for (let a = -4; a <= 4; a++) for (let b = -4; b <= 4; b++) { n += owAt(i + a, j + b); f += owAt(i + a * 3, j + b * 3); }
+    owS.set(k, v = (n / 81 - .5) * 1.1 + Math.max(0, f / 81 - .75) * 1.8); return v; };
+  function openWater(u, v) { if (!hasOpen) return -1; const gx = (x0 * FT_PER_MI + u) / OW, gy = (y1 * FT_PER_MI - v) / OW, i = Math.floor(gx), j = Math.floor(gy), a = gx - i, b = gy - j;
+    const s0 = (owShare(i, j) * (1 - a) + owShare(i + 1, j) * a) * (1 - b) + (owShare(i, j + 1) * (1 - a) + owShare(i + 1, j + 1) * a) * b; return s0 <= -.549 ? -1 : s0; }
   /* water depth signal: <0 dry; 0..1 shallow edge to channel */
   function waterAt(u, v) { let w = -1; const [a, b] = wob(u, v, 9, 70, 351); for (const l of water) w = Math.max(w, l.kind === "river" ? riverAt(l, a, b) : 1 - lineDist(l, a, b) / halfWidth(l, u, v));
     for (const f of FT) if (f.kind === "lake" || f.kind === "pond") w = Math.max(w, (1 - fdist(f, u, v)) * (f.kind === "lake" ? 1.3 : .95) * Math.max(.4, f.size ?? 1) ** .3);
+    w = Math.max(w, openWater(u, v));
     /* damp ground holds standing water in its hollows: a few small pools as the land is, many and wide with Water turned up, none turned down */
     if (w < .9 && tune.water > -1) { const gx = x0 * FT_PER_MI + u, gy = y1 * FT_PER_MI - v, wp = W(u, v);
       if (terrainAt(wp.x, wp.y) === T.damp) { const n = tbl(gx * .5 + 13, gy * .5 + 91) * .8 + tbl(gx * 1.9 + 3, gy * 1.9 + 7) * .2, th = .77 - tune.water * .12;
         w = Math.max(w, n > th ? .02 + .6 * sm(0, 1, (n - th) / .1) : Math.max(-1, (n - th) / .04)); } }   /* shallow: wading, not swimming */
     return w; }
-  /* built features step off water: the nearest dry spot within ~150 ft of where they were asked for */
+  /* built features step off water: the nearest dry spot on the map. Where they ended up is kept with the map (`at`, world miles),
+     so a map that grows doesn't find them a new one. With no dry ground at all they stay where they were asked for, marked `wet`. */
   const placedB = [];
   for (const f of FT) if (BUILT.includes(f.kind)) {
+    if (f.at) { const p = L(f.at.x, f.at.y); f.u = p.u; f.v = p.v; placedB.push(f); continue; }
     const crowd = (u, v) => placedB.some(g => Math.hypot(u - g.u, v - g.v) < (f.r + g.r) * .9 + 6);
-    const wet = (u, v) => crowd(u, v) || [[0, 0], ...[...Array(8)].map((_, k) => [Math.cos(k * .785) * f.r * .8, Math.sin(k * .785) * f.r * .8])].some(([a, b]) => waterAt(u + a, v + b) > -.35);
-    if (!wet(f.u, f.v)) { placedB.push(f); continue; }
-    search: for (let d = 15; d <= 150; d += 15) for (let k = 0; k < 12; k++) { const a = k / 12 * 6.283 + d * .1, u = f.u + Math.cos(a) * d, v = f.v + Math.sin(a) * d; if (u < 10 || v < 10 || u > Wft - 10 || v > Hft - 10) continue; if (!wet(u, v)) { f.u = u; f.v = v; break search; } }
+    const wet = (u, v) => [[0, 0], ...[...Array(8)].map((_, k) => [Math.cos(k * .785) * f.r * .8, Math.sin(k * .785) * f.r * .8])].some(([a, b]) => waterAt(u + a, v + b) > -.35);
+    const bad = (u, v) => crowd(u, v) || wet(u, v);
+    if (bad(f.u, f.v)) { let to = null;
+      for (let d = 15; d <= 400 && !to; d += 15) for (let k = 0; k < 12 && !to; k++) { const a = k / 12 * 6.283 + d * .1, u = f.u + Math.cos(a) * d, v = f.v + Math.sin(a) * d; if (u >= 10 && v >= 10 && u <= Wft - 10 && v <= Hft - 10 && !bad(u, v)) to = { u, v }; }
+      if (to) { f.u = to.u; f.v = to.v; } else if (wet(f.u, f.v)) f.wet = true;
+      f.at = W(f.u, f.v); }
     placedB.push(f);
   }
   function roadAt(u, v) { let r = 1e9; const [a, b] = wob(u, v, 4, 90, 361); for (const l of roads) r = Math.min(r, lineDist(l, a, b)); return r; }
@@ -248,11 +297,16 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
     }
   };
   const forest = t => t === T.woods || t === T.old, clearOf = (u, v, ft) => waterAt(u, v) < -ft / 6 && roadAt(u, v) > 6 + ft;
+  /* what grows at a point: on the sheet's drawn tree line, and on the ground itself (null where the land names no tree) */
+  const edgeSpecies = (wx, wy, r4, t) => (t === T.snow || t === T.crag || t === T.bad ? null : story.speciesAt(wx, wy, T.woods))
+    ?? (r4 < .7 ? { kind: "pine", col: PAL.pine[(r4 * 4 | 0) % 3] } : { kind: "hemlock", col: PAL.hemlock[(r4 * 7 | 0) % 3] });   /* the high tree line is evergreen */
+  const speciesHere = (wx, wy, t) => { let sp = story.speciesAt(wx, wy, t); for (let k = 1; !sp && forest(t) && k < 6; k++) sp = story.speciesAt(wx + k * .004, wy - k * .003, t); return sp; };
+  const treeChance = t => t === T.old ? .72 : t === T.woods ? .78 : t === T.damp ? .5 : t === T.rough ? .035 : t === T.hills ? .05 : t === T.fields ? .006 : 0;
+  const coverNear = (wx, wy) => { const fx = wx * FT_PER_MI, fy = wy * FT_PER_MI; return coverAt(wx + (fbm(fx / 40, fy / 40, 2, s + 531) - .5) * .004, wy + (fbm(fx / 40, fy / 40, 2, s + 533) - .5) * .004); };
   function edgeTree(wx, wy, u, v, r3, r4, gx, gy, t, cv) {
     const lush = Math.max(0, -(tune.decay ?? 0)), cold = t === T.snow || t === T.crag || t === T.bad;
     if (r3 >= nudge(.62 * Math.min(1, (cv - .35) / .45), tune.trees, 0) * (1 + lush * .12)) return;
-    let sp = cold ? null : story.speciesAt(wx, wy, T.woods);
-    if (!sp) sp = r4 < .7 ? { kind: "pine", col: PAL.pine[(r4 * 4 | 0) % 3] } : { kind: "hemlock", col: PAL.hemlock[(r4 * 7 | 0) % 3] };   /* the high tree line is evergreen */
+    const sp = edgeSpecies(wx, wy, r4, t);
     const [rMin, rMax, tr] = SPECIES[sp.kind] ?? SPECIES.pine, R = (rMin + (rMax - rMin) * r4) * (cold ? .85 : .95) * (1 + lush * .22);
     if (!clearOf(u, v, Math.max(2, tr * 2)) || inF(OPEN_FEATS, u, v, 1.1 + R / 22)) return;
     const dz0 = tune.decay ?? 0, dead = hash(gx, gy, s + 517) < (dz0 >= 0 ? .02 + dz0 * .7 : .02 * (1 + dz0)) || inF(["dead"], u, v) && hash(gx, gy, s + 523) < .85;
@@ -261,17 +315,16 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
   }
   /* trees: one chance per 18-ft square of the world */
   lattice(18, 501, (wx, wy, u, v, r3, r4, gx, gy) => {
-    const t = terrainAt(wx, wy), fx_ = wx * FT_PER_MI, fy_ = wy * FT_PER_MI;
+    const t = terrainAt(wx, wy);
     /* the sheet draws crowns here though the ground isn't forest: a ragged tree line, trees standing in rough ground or snow */
-    const cv = forest(t) || t === T.water ? 0 : coverAt(wx + (fbm(fx_ / 40, fy_ / 40, 2, s + 531) - .5) * .004, wy + (fbm(fx_ / 40, fy_ / 40, 2, s + 533) - .5) * .004);
+    const cv = forest(t) || t === T.water ? 0 : coverNear(wx, wy);
     if (cv > .35) return edgeTree(wx, wy, u, v, r3, r4, gx, gy, t, cv);
-    const p0 = t === T.old ? .72 : t === T.woods ? .78 : t === T.damp ? .5 : t === T.rough ? .035 : t === T.hills ? .05 : t === T.fields ? .006 : 0;
-    const lush = Math.max(0, -(tune.decay ?? 0)), p = t === T.snow || t === T.crag ? p0 : nudge(p0, tune.trees, t === T.fields || t === T.rough || t === T.hills ? .25 : 0) * (1 + lush * (forest(t) ? .12 : .8));
+    const p0 = treeChance(t);
+    const lush = Math.max(0, -(tune.decay ?? 0)), p = !p0 ? 0 /* no tree grows here, whatever the slider: snow, crag, bad ground, open water */ : nudge(p0, tune.trees, t === T.fields || t === T.rough || t === T.hills ? .25 : 0) * (1 + lush * (forest(t) ? .12 : .8));
     if (r3 >= p) {   /* thinned woods: about half the trees taken out leave a stump */
       if (forest(t) && r3 < p0 && hash(gx, gy, s + 527) < .5 && clearOf(u, v, 3)) (feats.stumps ??= []).push({ u, v, r: 1 + r4 * 1.1, seed: r4 });
       return; }
-    let sp = story.speciesAt(wx, wy, t);
-    for (let k = 1; !sp && forest(t) && k < 6; k++) sp = story.speciesAt(wx + k * .004, wy - k * .003, t);
+    let sp = speciesHere(wx, wy, t);
     const stray = !sp;   /* the land names no tree here (extra trees from the sliders): it takes after its neighbours below */
     if (!sp) sp = { kind: t === T.damp ? "willow" : "oakS", col: (t === T.damp ? PAL.willow : PAL.oak)[(r4 * 3) | 0] };
     const [rMin, rMax, tr] = SPECIES[sp.kind] ?? SPECIES.oak, R = (rMin + (rMax - rMin) * r4) * (forest(t) ? 1.02 : .8) * (1 + lush * .22);   /* lush: fuller crowns */
@@ -281,13 +334,20 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
     /* each tree keeps its own timing, a little ahead or behind its neighbours */
     const j = (hash(gx, gy, s + 519) - .5) * .16, Tt = season.T + j, ever = EVERGREEN.has(sp.kind);
     const leaf = ever ? 1 : leafAt(Tt, season.rising), aut = ever ? 0 : autAt(Tt, season.rising), hue = (hash(gx, gy, s + 521) * 4) | 0;
-    feats.trees.push({ u, v, R, trunk: tr * (.8 + r4 * .5), kind: sp.kind, col: sp.col, seed: r3 * 997 + r4, dead, leaf, aut, hue, stray, r4, j });
+    feats.trees.push({ u, v, R, trunk: tr * (.8 + r4 * .5), kind: sp.kind, col: sp.col, seed: r3 * 997 + r4, dead, leaf, aut, hue, stray, r4, j, gx, gy });
   });
   /* one area, one kind of wood: a tree the sliders added where the land names none is the same kind as the nearest real tree
      (within ~450 ft), so turning Tree cover up adds more of what grows there, never a different species */
-  { const anchors = feats.trees.filter(t => !t.stray);
-    for (const t of feats.trees) { if (!t.stray) continue; let best = null, bd = 450 * 450;
-      for (const a of anchors) { const d = (a.u - t.u) ** 2 + (a.v - t.v) ** 2; if (d < bd) { bd = d; best = a; } }
+  { const S = 18, REACH = 25, seen = new Map();   /* 25 lattice squares = 450 ft, whatever the map's own edge */
+    const natural = (gx, gy) => { const k = gx * 4194304 + gy; let q = seen.get(k); if (q !== undefined) return q; q = null;
+      const wx = (gx + hash(gx, gy, s + 501)) * S / FT_PER_MI, wy = (gy + hash(gx, gy, s + 502)) * S / FT_PER_MI, r3 = hash(gx, gy, s + 503), r4 = hash(gx, gy, s + 504), t = terrainAt(wx, wy);
+      const cv = forest(t) || t === T.water ? 0 : coverNear(wx, wy);
+      if (cv > .35) { if (r3 < .62 * Math.min(1, (cv - .35) / .45)) q = edgeSpecies(wx, wy, r4, t); }
+      else if (r3 < treeChance(t)) q = speciesHere(wx, wy, t);
+      if (q) q = { ...q, wx, wy }; seen.set(k, q); return q; };
+    for (const t of feats.trees) { if (!t.stray) continue; let best = null, bd = 450 * 450; const { x: tx, y: ty } = W(t.u, t.v);
+      for (let ring = 1; ring <= REACH && ((ring - 1) * S) ** 2 < bd; ring++) for (let a = -ring; a <= ring; a++) for (let b = -ring; b <= ring; b += Math.abs(a) === ring ? 1 : 2 * ring) {
+        const q = natural(t.gx + a, t.gy + b); if (!q) continue; const d = ((q.wx - tx) * FT_PER_MI) ** 2 + ((q.wy - ty) * FT_PER_MI) ** 2; if (d < bd) { bd = d; best = q; } }
       if (best && best.kind !== t.kind) { const [a0, a1] = SPECIES[t.kind] ?? SPECIES.oak, [b0, b1, btr] = SPECIES[best.kind] ?? SPECIES.oak, k = t.R / ((a0 + (a1 - a0) * t.r4) || 1);
         t.R = (b0 + (b1 - b0) * t.r4) * k; t.trunk = btr * (.8 + t.r4 * .5); t.kind = best.kind; t.col = best.col;
         const ever = EVERGREEN.has(t.kind), Tt = season.T + t.j; t.leaf = ever ? 1 : leafAt(Tt, season.rising); t.aut = ever ? 0 : autAt(Tt, season.rising); } } }
@@ -330,11 +390,14 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
       const corners = [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]];
       for (let k = 0; k < 4; k++) { const [ax, ay] = corners[k], [bx, by] = corners[(k + 1) % 4], len = Math.hypot(bx - ax, by - ay), n = Math.max(2, Math.round(len / 9));
         for (let q = 0; q < n; q++) { if (r_() < .3) continue; const t0 = q / n + .02, t1 = (q + 1) / n - .02 - r_() * .25 / n; feats.ruins.push({ a: P(ax + (bx - ax) * t0, ay + (by - ay) * t0), b: P(ax + (bx - ax) * t1, ay + (by - ay) * t1), th: 2 + r_() * .6 }); } }
-      for (let k = 0; k < 14; k++) { const q = P((r_() - .5) * w * 1.2, (r_() - .5) * h * 1.2); feats.rocks.push({ u: q.u, v: q.v, r: .8 + r_() * 1.6, seed: r_(), t: T.rough }); } }
+      for (let k = 0; k < 14; k++) { const q = P((r_() - .5) * w * 1.2, (r_() - .5) * h * 1.2), r = .8 + r_() * 1.6, seed = r_(); if (waterAt(q.u, q.v) < .3) feats.rocks.push({ u: q.u, v: q.v, r, seed, t: T.rough }); } }
     if (f.kind === "camp") feats.camps.push({ u: f.u, v: f.v, ang: r_() * 6.283, seed: r_(), fire: f.fire ?? "lit" });
     if (f.kind === "fallen") { const a = f.ang ?? r_() * Math.PI, len = 48 + r_() * 22 * (f.size ?? 1); feats.fallen.push({ u: f.u, v: f.v, len, w: 4 + r_() * 1.5, ang: a, seed: r_() }); }
     if (f.kind === "cave") feats.caves.push({ u: f.u, v: f.v, r: f.r, face: f.ang ?? toC, seed: r_() });
   }
+  /* no tree or stump stands in a fallen giant */
+  for (const g of feats.fallen) { const ca = Math.cos(g.ang), sa = Math.sin(g.ang), hit = (q, r) => { const du = q.u - g.u, dv = q.v - g.v; return Math.abs(du * ca + dv * sa) < g.len / 2 + r && Math.abs(-du * sa + dv * ca) < g.w / 2 + r; };
+    feats.trees = feats.trees.filter(t => !hit(t, t.trunk)); if (feats.stumps) feats.stumps = feats.stumps.filter(q => !hit(q, q.r)); }
   /* ground detail: grass tufts, flowers, leaf litter, ferns, on a 3-ft lattice */
   feats.tufts = [];
   lattice(3, 901, (wx, wy, u, v, r3, r4) => {
@@ -455,160 +518,6 @@ const hex = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), pars
 const mixc = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 const shade = (c, d) => `rgb(${Math.max(0, Math.min(255, c[0] + d)) | 0},${Math.max(0, Math.min(255, c[1] + d)) | 0},${Math.max(0, Math.min(255, c[2] + d)) | 0})`;
 
-export const ENC_STYLES = {
-  /* storybook: the overland palette, inked outlines, flat shading */
-  story: { ground: { [T.fields]: "#c9bc78", [T.rough]: "#b4b066", [T.woods]: "#7c8048", [T.old]: "#5c6236", [T.damp]: "#8f9a62", [T.hills]: "#bdb07e", [T.bad]: "#7a6e66", [T.crag]: "#9a958a", [T.snow]: "#eceee8" },
-    ink: "#20190f", water: ["#8fb8b4", "#4f8a96", "#3c7280"], bank: "#a4946a", road: "#b39a6c", outline: true, soft: 0, grid: "rgba(40,32,20,.14)", tex: .9 },
-  /* painted: no outlines, layered soft canopies, deeper shadows */
-  painted: { ground: { [T.fields]: "#b8ad6a", [T.rough]: "#9fa05a", [T.woods]: "#5f6a36", [T.old]: "#465029", [T.damp]: "#7f8c56", [T.hills]: "#aa9f72", [T.bad]: "#6a5e58", [T.crag]: "#8d887e", [T.snow]: "#e6e8e3" },
-    ink: null, water: ["#7aa6a2", "#3f7480", "#2c5866"], bank: "#8f7f58", road: "#a48b5f", outline: false, soft: 1, grid: "rgba(20,20,10,.12)", tex: 1.7 },
-  /* tactical: pale and clear; canopies see-through so the ground and trunks always read */
-  tactical: { ground: { [T.fields]: "#e4dcb4", [T.rough]: "#d6d6a8", [T.woods]: "#b9c09a", [T.old]: "#a3ad86", [T.damp]: "#c2cca6", [T.hills]: "#dcd2b0", [T.bad]: "#bdb3ab", [T.crag]: "#c8c4bc", [T.snow]: "#f4f5f2" },
-    ink: "#3b3a30", water: ["#bcd8de", "#7fb0c0", "#5e98ad"], bank: "#d2c49c", road: "#d8c7a0", outline: true, soft: 0, grid: "rgba(40,40,30,.32)", tex: .45, seeThrough: true }
-};
-
-/** Draw a planned encounter map. pxSq: pixels per 5-ft square. Returns the canvas. */
-export function drawEncounter(plan, styleName = "story", pxSq = 100, layers = "all") {
-  if (styleName === "real") return drawReal(plan, pxSq, layers);
-  const st = ENC_STYLES[styleName], ppf = pxSq / SQ_FT, w = Math.round(plan.Wft * ppf), h = Math.round(plan.Hft * ppf);
-  const cv = document.createElement("canvas"); cv.width = w; cv.height = h; const c = cv.getContext("2d");
-  const img = c.createImageData(w, h), buf = new Uint32Array(img.data.buffer);
-  const GC = {}; for (const k in st.ground) GC[k] = hex(st.ground[k]);
-  const WC = st.water.map(hex), BANK = hex(st.bank), ROAD = hex(st.road);
-  /* coarse fields every 1 ft: terrain, height, water, road */
-  const fw = Math.ceil(plan.Wft) + 2, fh = Math.ceil(plan.Hft) + 2, TF = new Uint8Array(fw * fh), EF = new Float32Array(fw * fh), WF = new Float32Array(fw * fh), RF = new Float32Array(fw * fh);
-  for (let j = 0; j < fh; j++) for (let i = 0; i < fw; i++) { const k = j * fw + i, p = plan.W(i, j); TF[k] = plan.terrainAt(p.x, p.y); WF[k] = plan.waterAt(i, j); RF[k] = plan.roadAt(i, j);
-    const fx = p.x * FT_PER_MI, fy = p.y * FT_PER_MI; EF[k] = plan.elevAt(p.x, p.y) + (fbm(fx / 30, fy / 30, 3, plan.land.s + 41) - .5) * 5 - Math.max(0, WF[k] + 1) * 2.4; }
-  const bil = (A, u, v) => { const i = Math.max(0, Math.min(fw - 2, Math.floor(u))), j = Math.max(0, Math.min(fh - 2, Math.floor(v))), a = u - i, b = v - j, k = j * fw + i; return (A[k] * (1 - a) + A[k + 1] * a) * (1 - b) + (A[k + fw] * (1 - a) + A[k + fw + 1] * a) * b; };
-  const ox = plan.x0 * FT_PER_MI, oy = plan.y1 * FT_PER_MI;
-  for (let py = 0; py < h; py++) {
-    const v = py / ppf;
-    for (let px = 0; px < w; px++) {
-      const u = px / ppf, i0 = Math.min(fw - 2, Math.floor(u)), j0 = Math.min(fh - 2, Math.floor(v)), fa = u - i0, fb = v - j0, k0 = j0 * fw + i0;
-      /* the class with the most bilinear weight among the four corners: boundaries become smooth curves */
-      const q0 = TF[k0], q1 = TF[k0 + 1], q2 = TF[k0 + fw], q3 = TF[k0 + fw + 1], w0 = (1 - fa) * (1 - fb), w1 = fa * (1 - fb), w2 = (1 - fa) * fb, w3 = fa * fb;
-      let t = q0, best = -1; for (const q of [q0, q1, q2, q3]) { const wq = (q === q0 ? w0 : 0) + (q === q1 ? w1 : 0) + (q === q2 ? w2 : 0) + (q === q3 ? w3 : 0); if (wq > best) { best = wq; t = q; } }
-      const gx = ox + u, gy = oy - v, n1 = tbl(gx / 9, gy / 9), n2 = tbl(gx / 2.3 + 40, gy / 2.3 + 17), n3 = tbl(gx / .7 + 9, gy / .7 + 3);
-      let col = GC[t] ?? GC[T.rough];
-      /* hillshade: light from the north-west */
-      const sl = (bil(EF, u - 1.5, v) - bil(EF, u + 1.5, v) + bil(EF, u, v - 1.5) - bil(EF, u, v + 1.5)) * 1.4;
-      let d = (n1 - .5) * 26 * st.tex + (n2 - .5) * 18 * st.tex + (n3 - .5) * 12 * st.tex + sl * 7;
-      const wa = bil(WF, u, v), rd = bil(RF, u, v);
-      if (rd < 6) { const edge = Math.max(0, Math.min(1, (6 - rd) / 1.4)); col = mixc(col, ROAD, edge); if (Math.abs(rd - 2.6) < .55) d -= 16; }
-      if (wa > -.7 && wa <= 0) { col = mixc(col, BANK, Math.min(1, (wa + .7) / .4)); if (wa > -.4) { const gv = Math.max(0, Math.min(1, (n2 - .5) * 6)) * Math.min(1, (wa + .4) / .2); col = mixc(col, [176, 168, 150], .6 * gv); d += (n3 - .5) * 30 * gv; } }
-      if (wa > 0) { col = wa < .35 ? mixc(WC[0], WC[1], wa / .35) : mixc(WC[1], WC[2], Math.min(1, (wa - .35) / .5)); d = (n2 - .5) * 10 + (n3 - .5) * 8;
-        if (st.soft) { if (wa < .12) d += 22; const rp = tbl(gx / 1.6 + gy / 3.1, gy / 1.6 - gx / 5); if (rp > .78) d += (rp - .78) * 120; } }
-      buf[py * w + px] = (255 << 24 | (Math.max(0, Math.min(255, col[2] + d)) << 16) | (Math.max(0, Math.min(255, col[1] + d)) << 8) | Math.max(0, Math.min(255, col[0] + d))) >>> 0;
-    }
-  }
-  c.putImageData(img, 0, 0);
-  c.lineJoin = "round"; c.lineCap = "round";
-  const P = (u, v) => [u * ppf, v * ppf], ink = st.ink, lw = Math.max(1, ppf * .22);
-  /* creek edge line */
-  if (st.outline) for (const l of plan.lines) if (l.kind === "creek" || l.kind === "river") {
-    c.strokeStyle = styleName === "tactical" ? "rgba(60,100,120,.7)" : "rgba(40,70,80,.55)"; c.lineWidth = lw;
-    /* trace the 0-contour of the water field */
-    traceZero(c, WF, fw, fh, ppf);
-  }
-  /* ground detail */
-  for (const q of plan.feats.tufts) {
-    const [x, y] = P(q.u, q.v), k = ppf;
-    if (q.kind === "tuft") { c.strokeStyle = styleName === "tactical" ? "rgba(110,120,70,.35)" : st.soft ? "rgba(60,70,25,.5)" : "rgba(70,62,24,.55)"; c.lineWidth = Math.max(1, k * .14); c.beginPath(); c.moveTo(x - .5 * k, y); c.lineTo(x - .8 * k, y - .9 * k); c.moveTo(x, y); c.lineTo(x + .05 * k, y - 1.1 * k); c.moveTo(x + .5 * k, y); c.lineTo(x + .85 * k, y - .85 * k); c.stroke(); }
-    else if (q.kind === "flower" && sea.dormant < .3 && !(sea.snow > 0 && snowAt(plan.x0 * FT_PER_MI + q.u, plan.y1 * FT_PER_MI - q.v, q.t) > .3)) { c.fillStyle = q.r < .4 ? "#f0ecd8" : q.r < .7 ? "#e8c64a" : "#b88ac8"; c.beginPath(); c.arc(x, y, k * .28, 0, 7); c.fill(); }
-    else if (q.kind === "leaf") { c.fillStyle = q.r < .5 ? "rgba(140,96,40,.35)" : "rgba(170,130,50,.3)"; c.beginPath(); c.ellipse(x, y, k * .5, k * .28, q.r * 6, 0, 7); c.fill(); }
-    else if (q.kind === "fern") { c.strokeStyle = styleName === "tactical" ? "rgba(80,110,60,.5)" : "#4b6a2c"; c.lineWidth = Math.max(1, k * .16); c.beginPath(); for (let a = 0; a < 5; a++) { const an = a / 5 * 6.283 + q.r * 3; c.moveTo(x, y); c.quadraticCurveTo(x + Math.cos(an) * k * .9, y + Math.sin(an) * k * .9, x + Math.cos(an + .4) * k * 1.6, y + Math.sin(an + .4) * k * 1.6); } c.stroke(); }
-  }
-  /* brush */
-  for (const b of plan.feats.brush) {
-    const [x, y] = P(b.u, b.v), r = b.r * ppf, base = hex(b.t === T.damp ? "#6f8048" : "#55602f");
-    if (styleName === "tactical") { c.fillStyle = "rgba(90,110,60,.35)"; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); continue; }
-    if (st.soft) { c.fillStyle = "rgba(10,14,4,.25)"; c.beginPath(); c.arc(x + r * .25, y + r * .25, r, 0, 7); c.fill(); }
-    blob(c, x, y, r, base, ink, lw * .8, b.u * 13 + b.v * 7, st.soft);
-  }
-  /* logs */
-  for (const g of plan.feats.logs) {
-    const [x, y] = P(g.u, g.v), L = g.len * ppf / 2, W = g.w * ppf, dx = Math.cos(g.ang) * L, dy = Math.sin(g.ang) * L;
-    c.strokeStyle = ink ?? "#2a1e12"; c.lineWidth = W + lw * 2; c.beginPath(); c.moveTo(x - dx, y - dy); c.lineTo(x + dx, y + dy); c.stroke();
-    c.strokeStyle = styleName === "tactical" ? "#8b7355" : "#6b4c2e"; c.lineWidth = W; c.beginPath(); c.moveTo(x - dx, y - dy); c.lineTo(x + dx, y + dy); c.stroke();
-    c.strokeStyle = "rgba(255,240,210,.25)"; c.lineWidth = W * .3; c.beginPath(); c.moveTo(x - dx - W * .15, y - dy - W * .2); c.lineTo(x + dx - W * .15, y + dy - W * .2); c.stroke();
-  }
-  /* rocks */
-  for (const r of plan.feats.rocks) {
-    const [x, y] = P(r.u, r.v), R = r.r * ppf;
-    if (st.soft) { c.fillStyle = "rgba(10,10,6,.3)"; c.beginPath(); c.ellipse(x + R * .3, y + R * .3, R, R * .8, 0, 0, 7); c.fill(); }
-    c.fillStyle = styleName === "tactical" ? "#b4ada2" : "#8e8a80"; c.strokeStyle = ink ?? "transparent"; c.lineWidth = lw;
-    c.beginPath(); for (let k = 0; k < 7; k++) { const a = k / 7 * 6.283 + r.seed * 3, rr = R * (.8 + .25 * hash(k, Math.round(r.seed * 999), 3)); k ? c.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr * .85) : c.moveTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr * .85); } c.closePath(); c.fill(); if (ink) c.stroke();
-    c.fillStyle = "rgba(255,255,250,.25)"; c.beginPath(); c.ellipse(x - R * .25, y - R * .25, R * .4, R * .3, -.5, 0, 7); c.fill();
-  }
-  /* tree shadows, trunks, then canopies (biggest last so small trees peek out beneath) */
-  const trees = plan.feats.trees.slice().sort((a, b) => a.R - b.R);
-  if (styleName === "story") for (const t of trees) { const [x, y] = P(t.u, t.v); c.fillStyle = st.soft ? "rgba(8,12,4,.38)" : "rgba(20,24,10,.25)"; c.beginPath(); c.arc(x + t.R * ppf * .28, y + t.R * ppf * .32, t.R * ppf * .95, 0, 7); c.fill(); }
-  for (const t of trees) {
-    const [x, y] = P(t.u, t.v), R = t.R * ppf, col = hex(t.col);
-    if (styleName === "tactical") {
-      c.fillStyle = `rgba(${col[0]},${col[1]},${col[2]},.30)`; c.strokeStyle = `rgba(${col[0] * .6 | 0},${col[1] * .6 | 0},${col[2] * .6 | 0},.85)`; c.lineWidth = lw; c.setLineDash([ppf * 1.2, ppf * .8]);
-      c.beginPath(); c.arc(x, y, R, 0, 7); c.fill(); c.stroke(); c.setLineDash([]);
-      c.fillStyle = "#5a4630"; c.strokeStyle = ink; c.beginPath(); c.arc(x, y, Math.max(t.trunk * ppf, ppf * .7), 0, 7); c.fill(); c.stroke();
-      continue;
-    }
-    if (t.kind === "pine" || t.kind === "hemlock") conifer(c, x, y, R, col, ink, lw, t.seed, st.soft);
-    else if (t.kind === "willow") { blob(c, x, y, R, col, ink, lw, t.seed, st.soft, 9, .3); }
-    else blob(c, x, y, R, col, ink, lw, t.seed, st.soft, t.kind === "birch" ? 5 : 7);
-  }
-  /* grid */
-  c.strokeStyle = st.grid; c.lineWidth = Math.max(1, pxSq / 60); c.beginPath();
-  for (let i = 0; i <= plan.cols; i++) { c.moveTo(i * pxSq + .5, 0); c.lineTo(i * pxSq + .5, h); }
-  for (let j = 0; j <= plan.rows; j++) { c.moveTo(0, j * pxSq + .5); c.lineTo(w, j * pxSq + .5); }
-  c.stroke();
-  return cv;
-}
-
-/* a canopy seen from above: lobes around a centre, ink outline drawn first so only the outside edge shows */
-function blob(c, x, y, R, col, ink, lw, seed, soft, n = 7, jag = .18) {
-  const pts = [[0, 0, .62]]; const key = Math.round(seed * 97) | 0;
-  for (let i = 0; i < n; i++) { const a = i / n * 6.283 + seed, r = .5 + hash(i, key, 61) * jag; pts.push([Math.cos(a) * r, Math.sin(a) * r, .38 + hash(i, key, 62) * .16]); }
-  const path = (sc, ox, oy) => { c.beginPath(); for (const p of pts) { const rr = p[2] * R * sc, a = x + p[0] * R * sc + ox * R, b = y + p[1] * R * sc + oy * R; c.moveTo(a + rr, b); c.arc(a, b, rr, 0, 7); } };
-  if (ink) { c.strokeStyle = ink; c.lineWidth = lw * 2; path(1, 0, 0); c.stroke(); }
-  if (soft) {
-    /* painted: a dark body with a soft cast shadow, then many leaf clusters, lit from the north-west */
-    c.save(); c.shadowColor = "rgba(8,12,4,.55)"; c.shadowBlur = R * .35; c.shadowOffsetX = R * .22; c.shadowOffsetY = R * .26;
-    c.fillStyle = shade(col, -34); path(1, 0, 0); c.fill(); c.restore();
-    const N = Math.round(18 + R / 3);
-    for (let i = 0; i < N; i++) {
-      const a = hash(i, key, 81) * 6.283, rr = Math.sqrt(hash(i, key, 82)) * .78, cxp = x + Math.cos(a) * rr * R, cyp = y + Math.sin(a) * rr * R, lit = (-(Math.cos(a) + Math.sin(a)) * rr) * 22;
-      const r = R * (.16 + hash(i, key, 83) * .14);
-      c.fillStyle = shade(col, -14 + lit + (hash(i, key, 84) - .5) * 18); c.beginPath(); c.arc(cxp, cyp, r, 0, 7); c.fill();
-      c.fillStyle = shade(col, 14 + lit); c.beginPath(); c.arc(cxp - r * .3, cyp - r * .3, r * .45, 0, 7); c.fill();
-    }
-    return;
-  }
-  c.fillStyle = shade(col, 0); path(1, 0, 0); c.fill();
-  c.fillStyle = shade(col, 24); path(.55, -.16, -.2); c.fill();
-}
-function conifer(c, x, y, R, col, ink, lw, seed, soft) {
-  const n = 9, outer = [], key = Math.round(seed * 97) | 0;
-  for (let i = 0; i < n * 2; i++) { const a = i / (n * 2) * 6.283 + seed, r = i % 2 ? .62 + hash(i, key, 71) * .08 : .98; outer.push([x + Math.cos(a) * R * r, y + Math.sin(a) * R * r]); }
-  const poly = () => { c.beginPath(); outer.forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])); c.closePath(); };
-  if (ink) { c.strokeStyle = ink; c.lineWidth = lw * 1.4; poly(); c.stroke(); }
-  c.fillStyle = shade(col, soft ? -12 : 0); poly(); c.fill();
-  c.fillStyle = shade(col, soft ? 10 : 16); c.beginPath(); c.arc(x - R * .12, y - R * .14, R * .5, 0, 7); c.fill();
-  c.fillStyle = shade(col, soft ? 26 : 30); c.beginPath(); c.arc(x - R * .1, y - R * .12, R * .2, 0, 7); c.fill();
-}
-/* marching-squares outline of where a field crosses zero */
-function traceZero(c, F, fw, fh, ppf) {
-  c.beginPath();
-  for (let j = 0; j < fh - 1; j++) for (let i = 0; i < fw - 1; i++) {
-    const a = F[j * fw + i], b = F[j * fw + i + 1], d = F[(j + 1) * fw + i], e = F[(j + 1) * fw + i + 1], pts = [];
-    if ((a > 0) !== (b > 0)) pts.push([i + a / (a - b), j]);
-    if ((b > 0) !== (e > 0)) pts.push([i + 1, j + b / (b - e)]);
-    if ((d > 0) !== (e > 0)) pts.push([i + d / (d - e), j + 1]);
-    if ((a > 0) !== (d > 0)) pts.push([i, j + a / (a - d)]);
-    if (pts.length >= 2) { c.moveTo(pts[0][0] * ppf, pts[0][1] * ppf); c.lineTo(pts[1][0] * ppf, pts[1][1] * ppf); }
-    if (pts.length === 4) { c.moveTo(pts[2][0] * ppf, pts[2][1] * ppf); c.lineTo(pts[3][0] * ppf, pts[3][1] * ppf); }
-  }
-  c.stroke();
-}
-
 /* ---------- realistic painting (the "real" style, grown out of "painted") ----------
    Colour varies, not just brightness; grass and litter are drawn blade by blade and leaf by leaf; canopies are hundreds of
    lit leaf clusters with soft cast shadows; water shows the bed through the shallows, flows, and foams at the edges.
@@ -629,7 +538,8 @@ const REAL = {
 const GRASS = ["rgba(70,100,38,.42)", "rgba(92,124,46,.4)", "rgba(126,152,64,.38)", "rgba(160,170,92,.32)", "rgba(84,112,44,.4)", "rgba(112,140,58,.38)"];
 const LITTER = ["rgba(150,104,52,.28)", "rgba(170,132,62,.24)", "rgba(122,90,48,.28)", "rgba(190,160,84,.2)", "rgba(98,80,50,.26)"];
 
-export function drawReal(plan, pxSq = 100, layers = "all") {
+/** Draw a planned encounter map. pxSq: pixels per 5-ft square. Returns the canvas. */
+export function drawEncounter(plan, pxSq = 100, layers = "all") {
   const ppf = pxSq / SQ_FT, w = Math.round(plan.Wft * ppf), h = Math.round(plan.Hft * ppf);
   const cv = document.createElement("canvas"); cv.width = w; cv.height = h; const c = cv.getContext("2d");
   const fw = Math.ceil(plan.Wft) + 2, fh = Math.ceil(plan.Hft) + 2, TF = new Uint8Array(fw * fh), EF = new Float32Array(fw * fh), WF = new Float32Array(fw * fh), RF = new Float32Array(fw * fh);
@@ -817,7 +727,7 @@ export function drawReal(plan, pxSq = 100, layers = "all") {
         for (let k = 1; k < 7; k++) { const f = k / 7, bx = x + (ex - x) * f, by = y + (ey - y) * f, ll = L * .22 * (1 - f * .7); c.moveTo(bx, by); c.lineTo(bx + Math.cos(an + 1.1) * ll, by + Math.sin(an + 1.1) * ll); c.moveTo(bx, by); c.lineTo(bx + Math.cos(an - 1.1) * ll, by + Math.sin(an - 1.1) * ll); }
         c.stroke(); }
     }
-    else if (q.kind === "flower") { const x = q.u * ppf, y = q.v * ppf; c.fillStyle = q.r < .4 ? "rgba(244,240,226,.9)" : q.r < .7 ? "rgba(232,198,74,.9)" : "rgba(184,138,200,.9)"; for (let k = 0; k < 4; k++) { c.beginPath(); c.arc(x + (hash(k, Math.round(q.r * 999), 8) - .5) * ppf * .8, y + (hash(k, Math.round(q.r * 999), 9) - .5) * ppf * .8, ppf * .14, 0, 7); c.fill(); } }
+    else if (q.kind === "flower" && sea.dormant < .5 && !(sea.snow > 0 && snowAt(ox + q.u, oy - q.v, q.t) > .3)) { const x = q.u * ppf, y = q.v * ppf; c.fillStyle = q.r < .4 ? "rgba(244,240,226,.9)" : q.r < .7 ? "rgba(232,198,74,.9)" : "rgba(184,138,200,.9)"; for (let k = 0; k < 4; k++) { c.beginPath(); c.arc(x + (hash(k, Math.round(q.r * 999), 8) - .5) * ppf * .8, y + (hash(k, Math.round(q.r * 999), 9) - .5) * ppf * .8, ppf * .14, 0, 7); c.fill(); } }
     /* swamp margins: reed clumps along the water's edge, lily pads on the still pools */
     { const R1 = new Path2D(), R2 = new Path2D(), LP = new Path2D(), LF = new Path2D(), S = 1.6, gx0 = Math.floor((ox - 2) / S), gx1 = Math.ceil((ox + plan.Wft + 2) / S), gy0 = Math.floor((oy - plan.Hft - 2) / S), gy1 = Math.ceil((oy + 2) / S);
       const dry = sea.dormant > .5 || sea.snow > .3;
