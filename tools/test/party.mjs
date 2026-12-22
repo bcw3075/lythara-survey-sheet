@@ -45,6 +45,11 @@ await test("darkness follows the clock until the GM sets it by hand, and again o
   hour(47); await tick(); await hour(36); assert.equal(dark(), 0, "two clock changes at once: the later one counts");
   await e.update({ environment: { darknessLevel: .9 } }); await settle(); for (const h of [41, 42, 43, 47, 60]) { await hour(h); assert.equal(dark(), .9, `hour ${h}`); }
   await e.update({ environment: { darknessLevel: 0 } }); await settle(); await hour(71); assert.equal(dark(), .95); });
+await test("a map grown west moves tokens at its far edge too, though Foundry refuses a place outside the present canvas", async () => { await fresh();
+  const s = new Scene({ name: "Grown", width: 4000, height: 4000 }); let edge = 4800, asked = 0; const put = s.updateEmbeddedDocuments.bind(s);
+  s.updateEmbeddedDocuments = (t, ups, o) => { asked += ups.length; return put(t, ups.filter(u => u.x < edge), o); };
+  await s.createEmbeddedDocuments("Token", [{ x: 1000, y: 800 }, { x: 4100, y: 800 }]); const to = s.tokens.map(t => ({ _id: t.id, x: t.x + 1100, y: t.y }));
+  await M.tokensTo(s, to); assert.deepEqual(s.tokens.map(t => t.x), [2100, 4100]); edge = 6000; await M.tokensTo(s, to); assert.deepEqual(s.tokens.map(t => t.x), [2100, 5200]); await M.tokensTo(s, to); assert.equal(asked, 3); });
 await test("gates rebuilt twice at once: no error, no doubles", async () => { await fresh(); await M.linkSheets(); const n = A.regions.length + B.regions.length; await Promise.all([M.linkSheets(), M.linkSheets()]); assert.equal(A.regions.length + B.regions.length, n); assert.equal(n, 4); });
 await test("a deleted sheet takes its gates and World Map pin; its journal goes only if the GM wrote nothing in it", async () => { await fresh(); await M.linkSheets();
   for (const s of [A, B]) { const j = await JournalEntry.create({ name: s.name, flags: { [ID]: { sheet: s.id } }, pages: [{ name: s.name, text: { content: `<p>@UUID[Scene.${s.id}]{${s.name}}</p>${s === A ? "<p>GM notes</p>" : ""}` } }] }); await map.createEmbeddedDocuments("Note", [{ x: 0, y: 0, entryId: j.id, text: s.name, flags: { [ID]: { sheet: s.id } } }]); }

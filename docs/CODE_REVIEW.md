@@ -331,7 +331,7 @@ There is no High finding. Nothing found loses saved world data by itself, and th
   3. `scripts/main.mjs:274` calls `target.pullUsers?.(owners)`. The `?.` means that if the method is absent in this Foundry version, players are quietly not pulled to the new sheet.
   4. `scripts/main.mjs:894-901` shifts tokens, notes, drawings, lights, sounds, tiles and regions when a map grows. Anything another module adds as its own embedded kind, and scene-level data such as a starting view position, is not shifted.
 
-## Found by the bug check of 2026-12-22, all fixed in 0.16.0 and 0.16.1
+## Found by the bug check of 2026-12-22, all fixed in 0.16.0 to 0.16.2
 
 Found by running the generator over many spots and the party, pin and gate code on a stand-in for Foundry. Each has a check in `tools/test/`.
 
@@ -347,6 +347,8 @@ Found by running the generator over many spots and the party, pin and gate code 
 
 - **SS-40** (0.16.1, seen in Foundry): with many encounter maps in a world the clock's darkness reached the last ones seconds late, and two quick clock changes could leave the older value.
 - **SS-41** (0.16.1, seen in Foundry): "a cave in the west facing east" stood in the east, facing west.
+
+- **SS-42** (0.16.2, seen in Foundry): Extend to the west or north left tokens behind if they stood near the far edge, because Foundry silently refuses a place outside the old canvas.
 
 Open from the same check: an Extend that fails after its pictures are uploaded can leave the map half changed (rare).
 

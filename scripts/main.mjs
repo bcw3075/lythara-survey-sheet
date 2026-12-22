@@ -798,7 +798,7 @@ Hooks.on("updateWorldTime", () => { if (isActiveGM()) syncEncounterDarkness().ca
     canvas, and a region created while a client's region layer is torn down gets drawn twice, once by the create and once by the
     redraw. The first copy belongs to nothing and core never removes it (see "Foundry v14 behaviour" in docs/DEVELOPING.md). So
     every document change comes first, and the one update that causes the redraw comes last.
-    grow (from extendEncounter): { state: new position and size, dims: the scene rectangle after the resize, shift: moves what the GM placed }.
+    grow (from extendEncounter): { state: new position and size, dims: the scene rectangle after the resize, shift: moves what the GM placed, settle: moves the tokens shift couldn't }.
     reason ("build", "redraw" or "extend") goes out with the encounterDrawn hook. */
 async function drawEncounterScene(scene, { grow = null, patch = null, reason = "redraw" } = {}) {
   const st = { ...scene.getFlag(ID, "encounter"), ...grow?.state, ...patch }, { cx, cy, cols, rows, tune } = st;
@@ -860,6 +860,7 @@ async function drawEncounterScene(scene, { grow = null, patch = null, reason = "
   if (grow) {
     await growExplored(scene, grow.fog).catch(e => { console.warn(`${ID} | explored areas not moved`, e); ui.notifications.warn("The map grew, but explored areas couldn't be moved with it."); });
     await scene.update({ width: d.sceneWidth, height: d.sceneHeight, levels: [{ ...level.toObject(), background }] });
+    await grow.settle();
   }
   else await level.update({ background });
   /* other modules' map reads are stale now. Fires on the drawing client only; other clients compare the rev in the scene flag */
@@ -912,6 +913,13 @@ export async function createEncounter({ x, y, cols = 40, rows = 40, name, from, 
   if (activate) await scene.activate(); else if (view) await scene.view();
   return { ok: true, scene: scene.id, name: scene.name, at, cols, rows, members: crew?.placed ?? 0, party: crew, features: features.map(f => f.kind), unknown: parsed.unknown, ...drawn };
 }
+/** Put tokens at given places, ignoring walls and terrain: the whole map moves together, nobody is walking anywhere. Only those
+    not there yet are moved. Foundry refuses, without a word, a place outside the scene's present canvas, so a map growing west or
+    north asks twice: before the resize for all it can, and after it for tokens that stood near the far edge. */
+export async function tokensTo(scene, places) {
+  const ups = places.filter(p => { const t = scene.tokens.get(p._id); return t && (t.x !== p.x || t.y !== p.y); }); if (!ups.length) return;
+  await scene.updateEmbeddedDocuments("Token", ups, { animate: false, movement: Object.fromEntries(ups.map(p => [p._id, { constrainOptions: { ignoreWalls: true, ignoreCost: true } }])), [ID]: { [SYNC]: true } });
+}
 /** Grow an encounter map at one edge by some squares. The land is fixed to the world, so what is already there stays put;
     everything placed by hand (tokens, notes, drawings, templates, lights and walls you added) is shifted with it. */
 export const extendEncounter = (scene, side, squares = 10) => encTurn(() => extend(scene, side, squares));
@@ -927,16 +935,15 @@ async function extend(scene, side, squares) {
   const before = scene.dimensions, width = cols * ENC_PX, height = rows * ENC_PX, g = scene.grid.calculateDimensions(width, height, scene.padding);
   const dims = { sceneX: g.x - scene.shiftX, sceneY: g.y - scene.shiftY, sceneWidth: width, sceneHeight: height };
   const dx = dims.sceneX - before.sceneX + (side === "west" ? n * ENC_PX : 0), dy = dims.sceneY - before.sceneY + (side === "north" ? n * ENC_PX : 0);
-  /* walls before tokens, and tokens ignore walls and terrain: the whole map moves together, nobody is walking anywhere */
-  const shift = async () => { if (dx || dy) for (const type of ["Wall", "Token", "Note", "Drawing", "AmbientLight", "AmbientSound", "Tile", "Region"]) {
+  const places = scene.tokens.map(t => ({ _id: t.id, x: t.x + dx, y: t.y + dy })), settle = () => tokensTo(scene, places);
+  const shift = async () => { if (dx || dy) for (const type of ["Wall", "Note", "Drawing", "AmbientLight", "AmbientSound", "Tile", "Region"]) {
     const docs = scene.getEmbeddedCollection(type)?.filter(x => !x.getFlag(ID, "enc")) ?? []; if (!docs.length) continue;
     const ups = docs.map(x => type === "Wall" ? { _id: x.id, c: [x.c[0] + dx, x.c[1] + dy, x.c[2] + dx, x.c[3] + dy] }
       : type === "Region" ? { _id: x.id, shapes: x.toObject().shapes.map(sh => sh.points ? { ...sh, points: sh.points.map((v, i) => v + (i % 2 ? dy : dx)) } : { ...sh, x: (sh.x ?? 0) + dx, y: (sh.y ?? 0) + dy }) }
       : { _id: x.id, x: x.x + dx, y: x.y + dy });
-    const movement = type === "Token" ? { movement: Object.fromEntries(docs.map(x => [x.id, { constrainOptions: { ignoreWalls: true, ignoreCost: true } }])) } : {};
-    await scene.updateEmbeddedDocuments(type, ups, { animate: false, ...movement, [ID]: { [SYNC]: true } });
-  } };
-  const r = await drawEncounterScene(scene, { reason: "extend", grow: { state: { cx: +cx.toFixed(9), cy: +cy.toFixed(9), cols, rows }, dims, shift,
+    await scene.updateEmbeddedDocuments(type, ups, { animate: false, [ID]: { [SYNC]: true } });
+  } await settle(); };
+  const r = await drawEncounterScene(scene, { reason: "extend", grow: { state: { cx: +cx.toFixed(9), cy: +cy.toFixed(9), cols, rows }, dims, shift, settle,
     fog: { from: { width: before.sceneWidth, height: before.sceneHeight }, to: { width, height }, at: { x: side === "west" ? n * ENC_PX : 0, y: side === "north" ? n * ENC_PX : 0 } } } });
   return { side, squares: n, cols, rows, shifted: [dx, dy], ...r };
 }
