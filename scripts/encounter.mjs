@@ -201,7 +201,7 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
   const downhill = l => { const c = heightCourse(l.course), h = (l.profile?.h ?? []).filter(v => v != null); return h.length && h[0] < h[h.length - 1] ? c.reverse() : c; };
   /* miles run before a line's first point: a creek drawn in two lines carries on from where the upper one ends */
   function runBefore(l, seen = new Set()) { seen.add(l); const c = downhill(l)[0]; let most = 0;
-    for (const o of land.lines) { if (o.kind !== "creek" || seen.has(o) || o.course.length < 2) continue; const d = downhill(o), e = d[d.length - 1]; if (Math.hypot(e.x - c.x, e.y - c.y) > .05) continue;
+    for (const o of land.lines) { if (o.kind !== "creek" || o.auto || seen.has(o) || o.course.length < 2) continue; const d = downhill(o), e = d[d.length - 1]; if (Math.hypot(e.x - c.x, e.y - c.y) > .05) continue;
       let len = 0; for (let i = 1; i < d.length; i++) len += Math.hypot(d[i].x - d[i - 1].x, d[i].y - d[i - 1].y); most = Math.max(most, len + runBefore(o, seen)); }
     return most; }
   function creekSize(l, pts) {
@@ -210,12 +210,25 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
     for (const p of pts) { const w = W(p.u, p.v); let best = 1e9; for (let i = 1; i < c.length; i++) { const a = c[i - 1], b = c[i], dx = b.x - a.x, dy = b.y - a.y, t = Math.max(0, Math.min(1, ((w.x - a.x) * dx + (w.y - a.y) * dy) / (dx * dx + dy * dy || 1))), d = (w.x - a.x - t * dx) ** 2 + (w.y - a.y - t * dy) ** 2;
       if (d < best) { best = d; p.hw = creekFt(run[i - 1] + (run[i] - run[i - 1]) * t) / 2; p.turn = turn[i - 1] + (turn[i] - turn[i - 1]) * t; } } }
   }
+  /* a small stream at close range: its own course in short steps, wandering by up to some 40 ft by where it is in the world, and carried on
+     to the middle of the creek it joins, which at this range has bends of its own */
+  function smallStream(l, others) {
+    const C = l.course, all = [], near = (a, b) => segBoxDist(a, b, -1000, -1000, Wft + 1000, Hft + 1000) <= 0, P = C.map(p => L(p.x, p.y));
+    const bend = (x, y, k) => (fbm(x * FT_PER_MI / 330, y * FT_PER_MI / 330, 3, s + k) - .5) * 110;
+    let out = null;
+    for (let i = 1; i < C.length; i++) { if (!near(P[i - 1], P[i])) { out = null; continue; } if (!out) all.push(out = []); const a = C[i - 1], b = C[i], o = C[i - 2] ?? a, z = C[i + 1] ?? b, n = Math.max(1, Math.round(Math.hypot(b.x - a.x, b.y - a.y) * FT_PER_MI / 45));
+      for (let q = out.length ? 1 : 0; q <= n; q++) { const t = q / n, m = k => a[k] + (b[k] - a[k]) * t, bow = k => a[k] + .5 * t * (b[k] - o[k] + t * (2 * o[k] - 5 * a[k] + 4 * b[k] - z[k] + t * (3 * (a[k] - b[k]) + z[k] - o[k]))), x = bow("x"), y = bow("y"), p = L(x, y); out.push({ u: p.u + bend(x, y, 951), v: p.v + bend(x, y, 953), hw: streamFt(m("run")) / 2, turn: m("turn"), last: i === C.length - 1 && q === n }); } }
+    const e = all[all.length - 1]?.at(-1); if (l.joins && e?.last) { let best = null; for (const o of others) if (!o.auto && o.sized || o.kind === "river") for (const p of o.pts) { const d = Math.hypot(p.u - e.u, p.v - e.v); if (!best || d < best.d) best = { d, p }; }
+      if (best && best.d < 300) all[all.length - 1].push({ ...e, u: best.p.u, v: best.p.v }); }
+    return all.filter(q => q.length > 1);
+  }
   /* lines that pass near the map, bent a little more at close range */
   const pad = 600, lines = [];   /* feet: water reaches some 110 ft from its line, its trees 55 more, and a tree the slider adds looks 450 ft round for its kind */
-  for (const l of land.lines) {
+  for (const l of [...land.lines.filter(l => !l.auto), ...land.lines.filter(l => l.auto)]) {   /* the small streams last: they run into the others */
     if (!l.course.some(p => p.x !== l.course[0].x || p.y !== l.course[0].y)) continue;   /* a line with no length */
     const pts = l.course.map(p => L(p.x, p.y)), near = pts.some((p, i) => i && segBoxDist(pts[i - 1], p, -pad, -pad, Wft + pad, Hft + pad) <= 0);
     if (!near) continue;
+    if (l.auto) { for (const pts of smallStream(l, lines)) lines.push({ id: l.id, kind: l.kind, pts, sized: true, auto: true }); continue; }
     const road_ = l.kind === "road" || l.kind === "track";
     /* the sheet draws l.course itself, so stay on it: only gentle extra bends (at most ~40 ft off), corners rounded below, the close wobble in waterAt */
     let fine = meander(l.course, road_ ? .015 : .03, 3, s + 900 + l.id.length).map(p => L(p.x, p.y));
@@ -495,6 +508,8 @@ export const TRUNK_THIN = .42, TRUNK_THICK = 1.6;
 /* A creek's width in feet after so many miles from its source: 30 ft at 31 miles, growing with the water that has joined it. */
 const CREEK = { mi: 31, ft: 30, most: 40 };
 const creekFt = mi => Math.min(CREEK.most, 3 + (CREEK.ft - 3) * (Math.max(0, mi) / CREEK.mi) ** .6);
+/* the small streams the land makes for itself go by the same rule, and grow on where one becomes a river */
+export const streamFt = mi => Math.min(120, 3 + (CREEK.ft - 3) * (Math.max(0, mi) / CREEK.mi) ** .6);
 /* Standing dead trees: 5 to 9 in a hundred, in young and old woods alike (counted in hemlock woods and in Indiana's forests). */
 const SNAGS = .06;
 /* How thick the tall trees' trunks are, in inches across, from the thinnest tenth to the thickest: real woods have many thin ones and few
@@ -769,7 +784,7 @@ export function drawEncounter(plan, pxSq = 100, layers = "all") {
         if (wa > 0) {
           const along = gx * ca - gy * sa, across = gx * sa + gy * ca, z = Math.min(1, wa);
           col = mixc([110, 150, 136], [62, 112, 112], sm(0, .4, z)); col = mixc(col, [40, 74, 80], sm(.4, .95, z));
-          if (t === T.damp) col = mixc(col, mixc([92, 100, 64], [70, 80, 52], n2), .5);   /* swamp water: still, peaty, green-brown */
+          if (t === T.damp && plan.stillAt(u, v)) col = mixc(col, mixc([92, 100, 64], [70, 80, 52], n2), .5);   /* swamp water: still, peaty, green-brown */
           if (sea.snow > .25 && plan.stillAt(u, v)) {   /* still water freezes: grey-blue ice, white cracks, snow blown across it */
             const cr = Math.abs(tbl(gx * 1.3 + 5, gy * 1.3 + 50) - .5), cr2 = Math.abs(tbl(gx * 3.1 + 70, gy * 3.1 + 9) - .5);
             col = mixc([196, 210, 222], [168, 186, 204], sm(.3, .7, n2)); d = (nA - .5) * 8;

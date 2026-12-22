@@ -52,7 +52,8 @@ export function meander(pts, rough, depth, seed) {
   return cur;
 }
 const LINE_STYLE = { creek: [.2, 6], river: [.12, 6], road: [.06, 4], track: [.1, 4] };
-export function lineCourse(line, seed) { const [rough, depth] = LINE_STYLE[line.kind] ?? LINE_STYLE.track; return meander(line.pts, rough, depth, (seed | 0) + strHash(line.id)); }
+export function lineCourse(line, seed) { if (line.auto) return line.pts;   /* a small stream (flow.mjs) is finished as it comes */
+  const [rough, depth] = LINE_STYLE[line.kind] ?? LINE_STYLE.track; return meander(line.pts, rough, depth, (seed | 0) + strHash(line.id)); }
 
 /* Paint is kept world-wide and sparse: "j:i*len*v,i*len*v;j:..." where i, j are lattice cells and v a terrain code. */
 export function decodePaint(text) {
@@ -148,7 +149,7 @@ export function streamProfiles(list) {
 }
 export const isStream = l => l.kind === "creek" || l.kind === "river";
 /** What a stored profile was worked out for; buildLand ignores one whose lines have been edited since. */
-export const profileKey = (lines, seed) => strHash(JSON.stringify([seed | 0, lines.filter(isStream).map(l => [l.id, l.kind, l.pts.map(p => [p.x, p.y])])]));
+export const profileKey = (lines, seed) => strHash(JSON.stringify([seed | 0, lines.filter(l => isStream(l) && !l.auto).map(l => [l.id, l.kind, l.pts.map(p => [p.x, p.y])])]));
 /* a valley's side at d miles from the stream, feet over the water: a flat floor one land cell wide, gentle at the foot, steeper where the
    stream had to cut deep or the ground stands high over it (rise), so that it meets that ground by itself before the valley's edge */
 const side = d => { d = Math.max(0, d - .09); return 120 * d + 150 * d * d; }, VALLEY = 1.25, FADE = .3;
@@ -163,8 +164,8 @@ export function buildLand({ seed = 1147, frame, slice, paint = "", lines = [], p
   const gw = i1 - i0, gh = j1 - j0, x0 = i0 * CELL, x1 = i1 * CELL, y0 = j0 * CELL, y1 = j1 * CELL;
   const terrain = new Uint8Array(gw * gh), elev = new Float32Array(gw * gh), base = new Float32Array(gw * gh), relief = new Float32Array(gw * gh), wet = new Float32Array(gw * gh), near = new Uint8Array(gw * gh), r = Math.ceil(.3 / CELL);
   const ground = groundReader(slice, s);
-  const courses = lines.map(l => ({ ...l, course: lineCourse(l, s) })), streams = courses.filter(isStream), pkey = profileKey(lines, s);
-  if (streams.some(l => l.profile?.of !== pkey || l.profile.h?.length !== heightCourse(l.course).length)) streamProfiles(streams.map(l => ({ course: l.course, ground, inside: slice.inside }))).forEach((p, i) => { streams[i].profile = p; });
+  const courses = lines.map(l => ({ ...l, course: lineCourse(l, s) })), streams = courses.filter(isStream), mine = streams.filter(l => !l.auto), small = streams.filter(l => l.auto), pkey = profileKey(lines, s);
+  if (mine.some(l => l.profile?.of !== pkey || l.profile.h?.length !== heightCourse(l.course).length)) streamProfiles(mine.map(l => ({ course: l.course, ground, inside: slice.inside }))).forEach((p, i) => { mine[i].profile = p; });
   for (const l of streams) for (const p of l.course) {
     const ci = Math.floor(p.x / CELL) - i0, cj = j1 - 1 - Math.floor(p.y / CELL);
     for (let j = cj - r; j <= cj + r; j++) for (let i = ci - r; i <= ci + r; i++) if (i >= 0 && j >= 0 && i < gw && j < gh && (i - ci) ** 2 + (j - cj) ** 2 <= r * r) near[j * gw + i] = 1;
@@ -208,9 +209,9 @@ export function buildLand({ seed = 1147, frame, slice, paint = "", lines = [], p
   /* streams run downhill: the ground beside a course is lowered to the stream, as a valley (heights only, never the terrain). Water on the
      course (a lake, or a river painted as water) lies at the height of the stream beside it. No valley takes away the bed of another
      stream that runs higher: each keeps its own, with a steep bank down to the lower one. */
-  const V = streams.map(l => {
-    const c = heightCourse(l.course), P = l.profile, D = new Float32Array(gw * gh).fill(9), at = new Float32Array(gw * gh), cut = new Float32Array(gw * gh);
-    for (let q = 1; q < c.length; q++) { const a = c[q - 1], z = c[q]; if (P.h[q - 1] == null || P.h[q] == null) continue;
+  const V = [...mine.map(l => [{ c: heightCourse(l.course), P: l.profile }]), small.map(l => ({ c: l.course, P: { h: l.course.map(p => p.h), cut: l.course.map(p => p.cut) } }))].filter(set => set.length).map(set => {
+    const D = new Float32Array(gw * gh).fill(9), at = new Float32Array(gw * gh), cut = new Float32Array(gw * gh);   /* the small streams share one valley: they join each other at one height */
+    for (const { c, P } of set) for (let q = 1; q < c.length; q++) { const a = c[q - 1], z = c[q]; if (P.h[q - 1] == null || P.h[q] == null) continue;
       const ia = Math.max(0, Math.floor((Math.min(a.x, z.x) - VALLEY) / CELL) - i0), ib = Math.min(gw - 1, Math.floor((Math.max(a.x, z.x) + VALLEY) / CELL) - i0), ja = Math.max(0, j1 - 1 - Math.floor((Math.max(a.y, z.y) + VALLEY) / CELL)), jb = Math.min(gh - 1, j1 - 1 - Math.floor((Math.min(a.y, z.y) - VALLEY) / CELL));
       const dx = z.x - a.x, dy = z.y - a.y, l2 = dx * dx + dy * dy || 1;
       for (let j = ja; j <= jb; j++) for (let i = ia; i <= ib; i++) { const x = (i0 + i + .5) * CELL, y = (j1 - j - .5) * CELL, t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / l2)), d = Math.hypot(x - a.x - t * dx, y - a.y - t * dy), k = j * gw + i;

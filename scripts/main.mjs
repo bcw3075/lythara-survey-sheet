@@ -1,15 +1,16 @@
 import { PPM, renderMap } from "./render.mjs";
-import { CELL, lineCourse, T as TERRAIN, TUNDRA, groundReader, isStream, profileKey, streamProfiles } from "./land.mjs";
+import { CELL, lineCourse, T as TERRAIN, TUNDRA, groundReader, isStream, profileKey, strHash, streamProfiles } from "./land.mjs";
 import { classifyImage, surveyToPng, surveyFromPng, surveySlice, makeSliceReader, SURVEY_FILE, SURVEY_VERSION } from "./survey.mjs";
+import { FLOW_FILE, flowFromPng, flowKey, flowToPng, streamsIn, worldFlow, worldReader } from "./flow.mjs";
 import { harvestScene, restoreScene, growExplored, syncExploration, exploredArea } from "./explore.mjs";
-import { planEncounter, drawEncounter, parseNotes, squareCosts, readPlan, readLand as landOfPlan, LAND_SCHEMA, TRUNK_THIN, TRUNK_THICK, trunkCover, FT_PER_MI, SQ_FT } from "./encounter.mjs";
+import { planEncounter, drawEncounter, parseNotes, streamFt, squareCosts, readPlan, readLand as landOfPlan, LAND_SCHEMA, TRUNK_THIN, TRUNK_THICK, trunkCover, FT_PER_MI, SQ_FT } from "./encounter.mjs";
 import { num, cleanPins, movedPins, cleanLines, cleanPaint, cleanHexes, gatesOf, outside, costRects, sunTimes, darknessAt, entrySquare, partySpots } from "./rules.mjs";
 
 const ID = "lythara-survey-sheet";
 const IMAGE_DIR = "assets/map-tools";
 const PIN_FOLDER = "Survey Sheet Pins";
 const KIND_ICON = { village: "icons/svg/village.svg", camp: `modules/${ID}/icons/camp.svg`, ruin: `modules/${ID}/icons/ruin.svg`, gate: `modules/${ID}/icons/gate.svg`, site: `modules/${ID}/icons/site.svg` };
-const RENDER_VERSION = 10, MAX_PX = 16000, MARGIN = 3;
+const RENDER_VERSION = 11, MAX_PX = 16000, MARGIN = 3;
 const PIN_STYLE = { hasBackground: false, alwaysShowTooltip: true, dropShadowEnabled: true, dropShadowColor: "#000000", dropShadowAlpha: 0.8, dropShadowDistance: 0, dropShadowBlur: 2, dropShadowAngle: 0, strokeColor: "#000000", strokeAlpha: 1, strokeThickness: 4 };
 
 const FP = () => foundry.applications.apps.FilePicker.implementation;
@@ -332,17 +333,58 @@ function withProfiles(w, meta, data) {
   profKey = key; return profLines;
 }
 
+/* The small streams of the whole world (flow.mjs), kept as a picture beside the survey and worked out again when the survey, the seed, the
+   lines or a village changes. That takes about a minute, once, with a notice that shows how far it is. Null where there can be none: a
+   survey from before heights, or a player's page with no record yet. */
+let flowCache = null, flowJob = null;
+async function worldStreams(w, meta, data) {
+  if ((meta.version ?? 1) < 2) return null;
+  const key = strHash(flowKey(meta, w)); if (flowCache?.key === key) return flowCache.flow;
+  if (flowJob?.key === key) return flowJob.run;
+  const run = (async () => {
+    const kept = game.settings.get(ID, "streams"); let flow = null;
+    if (kept?.key === key) { try { flow = await flowFromPng(`${route(kept.path)}?v=${key}`, meta.origin); if (flow.w !== data.w || flow.h !== data.h) flow = null; } catch (e) { console.warn(`${ID} | streams`, e); } }
+    if (!flow) {
+      if (!game.user.isGM) return null;
+      const text = "Working out where the streams run across the whole world. This takes about a minute, once.", note = ui.notifications?.info(text, { progress: true });
+      try {
+        /* a page out of sight is only let run timers once a second, so rest on a message instead */
+        const ch = new MessageChannel(); let last = performance.now();
+        const rest = share => { if (performance.now() - last < 40) return; return new Promise(res => { ch.port1.onmessage = () => { last = performance.now(); note?.update?.({ pct: Math.min(.99, share) }); res(); }; ch.port2.postMessage(0); }); };
+        flow = await worldFlow({ survey: data, origin: meta.origin, seed: w.seed | 0, lines: withProfiles(w, meta, data), pins: w.pins }, rest); ch.port1.close();
+        const blob = await flowToPng(flow); try { await FP().createDirectory("data", IMAGE_DIR); } catch (e) { /* already there */ }
+        const up = blob && await FP().upload("data", IMAGE_DIR, new File([blob], FLOW_FILE, { type: "image/png" }), {}, { notify: false });
+        if (up?.path) await game.settings.set(ID, "streams", { key, path: up.path }); else console.warn(`${ID} | the streams could not be kept`);
+      } finally { note?.update?.({ pct: 1 }); }
+    }
+    flowCache = { key, flow }; return flow;
+  })();
+  flowJob = { key, run }; try { return await run; } finally { if (flowJob?.run === run) flowJob = null; }
+}
+let readerCache = null;
+/** The lines of a box of world miles as the land is built from them: the GM's own with their heights, and the small streams. */
+async function linesIn(w, meta, data, box) {
+  const own = withProfiles(w, meta, data), flow = await worldStreams(w, meta, data); if (!flow) return own;
+  if (readerCache?.data !== data || readerCache.seed !== w.seed) readerCache = { data, seed: w.seed, ...worldReader(data, meta.origin, w.seed) };
+  return [...own, ...streamsIn(flow, { x0: box.x0 - 3, x1: box.x1 + 3, y0: box.y0 - 3, y1: box.y1 + 3 }, { ground: readerCache.ground, seed: w.seed, lines: own, streamFt })];
+}
+/* a sheet keeps its small streams with it, as rows of numbers, so every page can draw them */
+const STREAM_ROW = ["x", "y", "h", "cut", "run", "turn"];
+const packStreams = lines => lines.filter(l => l.auto).map(l => ({ id: l.id, joins: l.joins, pts: l.pts.map(p => STREAM_ROW.map(k => p[k])) }));
+const unpackStreams = list => (list ?? []).map(l => ({ id: l.id, kind: "creek", auto: true, joins: l.joins, pts: l.pts.map(p => Object.fromEntries(STREAM_ROW.map((k, i) => [k, p[i]]))) }));
+
 /** Draw a sheet's land from the world data. Skips the image when nothing that shapes land has changed. */
 export async function renderSheet(scene, { force = false } = {}) {
   if (!game.user.isGM) throw new Error("Only a GM can update the map.");
   const st = scene.getFlag(ID, "state"); if (!st?.frame) throw new Error("That scene is not a sheet.");
   const w = world(), { meta, data } = await loadSurvey();
   const slice = surveySlice(data, meta, st.frame), villages = w.pins.filter(p => p.kind === "village" && inFrame(st.frame, p, 12));
-  const key = JSON.stringify([RENDER_VERSION, meta.date, w.seed, st.frame, w.paint, w.lines, villages]);
-  let map;
+  const key = JSON.stringify([RENDER_VERSION, meta.date, w.seed, st.frame, w.paint, w.lines, villages, strHash(flowKey(meta, w))]);
+  let map, streams = st.streams ?? [];
   if (!force && st.renderKey === key) map = { fingerprint: st.fingerprint, skipped: true };
   else {
-    const R = renderMap({ seed: w.seed, frame: st.frame, slice, paint: w.paint, lines: withProfiles(w, meta, data), pins: w.pins });
+    const lines = await linesIn(w, meta, data, st.frame); streams = packStreams(lines);
+    const R = renderMap({ seed: w.seed, frame: st.frame, slice, paint: w.paint, lines, pins: w.pins });
     const blob = await new Promise(res => R.canvas.toBlob(res, "image/webp", 0.82));
     if (!blob) throw new Error("This browser couldn't make the map image.");
     try { await FP().createDirectory("data", IMAGE_DIR); } catch (e) { /* already there */ }
@@ -353,7 +395,7 @@ export async function renderSheet(scene, { force = false } = {}) {
     map = { fingerprint: R.fingerprint, bytes: blob.size, rev, slot };
   }
   const pins = await syncPins(scene, w.pins.filter(p => inFrame(st.frame, p)));
-  await scene.setFlag(ID, "state", { ...st, renderKey: key, rev: map.rev ?? st.rev, slot: map.slot ?? st.slot, fingerprint: map.fingerprint, profiles: Object.fromEntries(withProfiles(w, meta, data).filter(l => l.profile && lineCourse(l, w.seed).some(p => inFrame(st.frame, p, 3))).map(l => [l.id, l.profile])), slice: slice.data, sliceSea: slice.sea ?? null, sliceMass: slice.mass ?? null, sliceBox: { x0: slice.x0, y1: slice.y1, w: slice.w, h: slice.h } });
+  await scene.setFlag(ID, "state", { ...st, renderKey: key, rev: map.rev ?? st.rev, slot: map.slot ?? st.slot, fingerprint: map.fingerprint, streams, profiles: Object.fromEntries(withProfiles(w, meta, data).filter(l => l.profile && lineCourse(l, w.seed).some(p => inFrame(st.frame, p, 3))).map(l => [l.id, l.profile])), slice: slice.data, sliceSea: slice.sea ?? null, sliceMass: slice.mass ?? null, sliceBox: { x0: slice.x0, y1: slice.y1, w: slice.w, h: slice.h } });
   if (canvas.scene?.id === scene.id) queueLayout();
   return { map, pins };
 }
@@ -444,7 +486,7 @@ export function exportSheet(sceneArg) {
   if (!scene) throw new Error("No sheet exists yet.");
   const st = scene.getFlag(ID, "state"), w = world();
   const meta = survey(), hexR = meta ? +(new foundry.grid.HexagonalGrid(meta.grid).sizeY / 2 / meta.pxPerMile).toFixed(4) : undefined;
-  return { ok: true, scene: scene.id, name: scene.name, frame: st.frame, hexes: st.hexes, hexR, slice: { ...st.sliceBox, data: st.slice, ...(st.sliceSea && st.sliceMass ? { sea: st.sliceSea, mass: st.sliceMass } : {}) }, seed: w.seed, paint: w.paint, lines: (w.lines ?? []).map(l => st.profiles?.[l.id] ? { ...l, profile: st.profiles[l.id] } : l), pins: w.pins, rev: st.rev, fingerprint: st.fingerprint };
+  return { ok: true, scene: scene.id, name: scene.name, frame: st.frame, hexes: st.hexes, hexR, slice: { ...st.sliceBox, data: st.slice, ...(st.sliceSea && st.sliceMass ? { sea: st.sliceSea, mass: st.sliceMass } : {}) }, seed: w.seed, paint: w.paint, lines: (w.lines ?? []).map(l => st.profiles?.[l.id] ? { ...l, profile: st.profiles[l.id] } : l), streams: unpackStreams(st.streams), pins: w.pins, rev: st.rev, fingerprint: st.fingerprint };
 }
 
 /* ---------- picking hexes on the World Map ---------- */
@@ -528,9 +570,9 @@ async function sheetCover(scene, cx, cy, cols, rows) {
   } catch (e) { console.warn(`${ID} | sheet cover`, e); return null; }
 }
 /* the nearest creek or river course to a world point, within R miles: {p, d, kind} or null */
-function nearestWater(w, R) {
+function nearestWater(scene, w, R) {
   const wd = world(); let best = null;
-  for (const l of wd.lines ?? []) { if (!["creek", "river", "road", "track"].includes(l.kind)) continue; const c = lineCourse(l, wd.seed);
+  for (const l of [...(wd.lines ?? []), ...unpackStreams(scene?.getFlag(ID, "state")?.streams)]) { if (!["creek", "river", "road", "track"].includes(l.kind)) continue; const c = lineCourse(l, wd.seed);
     for (let i = 1; i < c.length; i++) { const a = c[i - 1], b = c[i], dx = b.x - a.x, dy = b.y - a.y, t = Math.max(0, Math.min(1, ((w.x - a.x) * dx + (w.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
       const p = { x: a.x + t * dx, y: a.y + t * dy }, d = Math.hypot(w.x - p.x, w.y - p.y); if (d <= R && (!best || d < best.d)) best = { p, d, kind: l.kind }; } }
   return best;
@@ -557,7 +599,7 @@ async function groundAt(scene, w, cols = 40, rows = 40) {
     const pct = m => Object.entries(m).filter(([, v]) => v >= .05).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${Math.round(v * 100)}%`).join(", ");
     /* creeks, rivers and roads are drawn over the sheet, not in its picture: a click within ~300 ft of one is taken to mean it, and the map is
        centred just off the water on the click's side, so the creek runs through the map with room on the bank you clicked */
-    const water = nearestWater(w, 300 / FT_PER_MI);
+    const water = nearestWater(scene, w, 300 / FT_PER_MI);
     if (water) { const off = Math.min(water.d, 20 / FT_PER_MI), k = water.d > 1e-6 ? off / water.d : 0, at = { x: +(water.p.x + (w.x - water.p.x) * k).toFixed(4), y: +(water.p.y + (w.y - water.p.y) * k).toFixed(4) };
       return { at, moved: Math.hypot(at.x - w.x, at.y - w.y), cols: best.cols, rows: best.rows, ground: pct(best.m), wanted: pct(target), water: water.kind }; }
     return { at: best.at, moved: best.dist, cols: best.cols, rows: best.rows, ground: pct(best.m), wanted: pct(target) };
@@ -743,11 +785,13 @@ class SheetPanel extends foundry.applications.api.ApplicationV2 {
 const PIN_PX = 48, LABEL_PX = 15, RANK = { village: 0, gate: 1, ruin: 2, camp: 3, site: 4 };
 let hexLines = null, lineCache = null;
 /* a stream's course, from its source down, cut into runs of one screen width: thin where it starts, widening with the miles it has run */
-function streamRuns(kind, course) {
+function streamRuns(kind, course, small) {
+  /* the small streams stay finer than the GM's own water: by the land that drains to them, which is what their miles run stand for */
+  const fine = mi => { const land = (mi / 1.4) ** (1 / .6); return .7 + 2.1 * Math.min(1, (land / 600) ** .5) + .5 * Math.max(0, Math.min(4, Math.log2(land / 600))); };
   const runs = []; let run = 0, last = null;
   course.forEach((p, i) => {
-    if (i) run += Math.hypot(p.x - course[i - 1].x, p.y - course[i - 1].y);
-    const px = Math.round(4 * ((kind === "river" ? 2.4 : 1) + 2.6 * Math.min(1, (run / 40) ** .6))) / 4;
+    if (p.run != null) run = p.run; else if (i) run += Math.hypot(p.x - course[i - 1].x, p.y - course[i - 1].y);
+    const px = Math.round(4 * (small ? fine(run) : (kind === "river" ? 2.4 : 1) + 2.6 * Math.min(1, (run / 40) ** .6))) / 4;
     last?.pts.push(p); if (last?.px !== px) runs.push(last = { px, pts: [p] });
   });
   return runs.filter(r => r.pts.length > 1);
@@ -759,18 +803,16 @@ function drawHexLines(zoom, state) {
   /* lines run on across the world, so stop them at the map's edge */
   const r = canvas.dimensions.sceneRect; if (hexLines.mask && !hexLines.mask.destroyed) hexLines.mask.destroy();
   hexLines.mask = parent.addChild(new PIXI.Graphics().beginFill(0xffffff).drawRect(r.x, r.y, r.width, r.height).endFill());
-  const w = world(), climbs = id => { const h = (state.profiles?.[id]?.h ?? []).filter(v => v != null); return h.length > 1 && h[0] < h[h.length - 1]; };   /* drawn from its mouth */
-  const lk = JSON.stringify([w.seed, w.lines, w.lines.map(l => climbs(l.id))]);
-  if (lineCache?.key !== lk) lineCache = { key: lk, courses: w.lines.map(l => { const course = lineCourse(l, w.seed); return { kind: l.kind, course, runs: isStream(l) ? streamRuns(l.kind, climbs(l.id) ? [...course].reverse() : course) : null }; }) };
+  const w = world(), lines = [...unpackStreams(state.streams), ...w.lines], climbs = id => { const h = (state.profiles?.[id]?.h ?? []).filter(v => v != null); return h.length > 1 && h[0] < h[h.length - 1]; };   /* drawn from its mouth */
+  const lk = JSON.stringify([w.seed, w.lines, w.lines.map(l => climbs(l.id)), canvas.scene.id, state.renderKey]);
+  if (lineCache?.key !== lk) lineCache = { key: lk, courses: lines.map(l => { const course = lineCourse(l, w.seed); return { kind: l.kind, small: !!l.auto, course, runs: isStream(l) ? streamRuns(l.kind, climbs(l.id) ? [...course].reverse() : course, l.auto) : null }; }) };
   const trace = pts => pts.forEach((pt, i) => { const p = toScene(canvas.scene, pt.x, pt.y); i ? hexLines.lineTo(p.x, p.y) : hexLines.moveTo(p.x, p.y); });
   hexLines.clear();
-  for (const l of lineCache.courses) {
-    if (!l.course.some(p => inFrame(state.frame, p, 2))) continue;
-    /* travellers steer by these, so they stand out from the woods: a dark edge under a pale line. A stream starts thin and widens as it runs */
-    if (l.runs) {
-      for (const [wide, color] of [[1.6, 0x12344a], [0, 0x5fb4d8]]) for (const r of l.runs) { hexLines.lineStyle({ width: (r.px + wide) / zoom, color, alpha: 1, cap: PIXI.LINE_CAP.ROUND, join: PIXI.LINE_JOIN.ROUND }); trace(r.pts); }
-    } else for (const [px, color] of l.kind === "track" ? [[3, 0x3a2c1c], [1.4, 0xd8c493]] : [[4.6, 0x3a2c1c], [2.4, 0xe8d6a4]]) { hexLines.lineStyle(px / zoom, color, 1); trace(l.course); }
-  }
+  const shown = lineCache.courses.filter(l => l.course.some(p => inFrame(state.frame, p, 2)));
+  /* travellers steer by these, so they stand out from the woods: a dark edge under a pale line. A stream starts thin and widens as it runs.
+     All the water's dark edges come first, so streams run into each other, and then the roads, which cross it */
+  for (const dark of [true, false]) for (const l of shown) if (l.runs) for (const r of l.runs) { const wide = dark ? l.small ? 1.1 : 1.6 : 0, color = dark ? 0x12344a : 0x5fb4d8; hexLines.lineStyle({ width: (r.px + wide) / zoom, color, alpha: 1, cap: PIXI.LINE_CAP.ROUND, join: PIXI.LINE_JOIN.ROUND }); trace(r.pts); }
+  for (const l of shown) if (!l.runs) for (const [px, color] of l.kind === "track" ? [[3, 0x3a2c1c], [1.4, 0xd8c493]] : [[4.6, 0x3a2c1c], [2.4, 0xe8d6a4]]) { hexLines.lineStyle(px / zoom, color, 1); trace(l.course); }
   /* A pale line under a dark one keeps the hex edges readable on both dark forest and pale pasture. */
   const g = survey() ? mapGeometry() : null;
   if (g) for (const [width, color, alpha] of [[2.4, 0xf1e6c9, 0.4], [1, 0x1f2a24, 0.65]]   /* the grid ranks last */) {
@@ -817,7 +859,7 @@ for (const hook of ["canvasReady", "canvasPan", "drawNote", "refreshNote", "crea
 const ENC_FOLDER = "Encounter Maps", ENC_PX = 100, ENC_MAX = 120, CANOPY_ELEV = 20, READ_SCHEMA = 1;
 /* Raised when the generator lays the same spot out differently. A map keeps the number it was drawn by: one with a lower number still shows
    the old picture, walls and terrain, so readEncounterMap marks it `stale` and Extend says that the whole map is drawn afresh. */
-const GENERATOR = 4;
+const GENERATOR = 5;
 const encFolder = async () => game.folders.find(f => f.type === "Scene" && f.name === ENC_FOLDER) ?? Folder.create({ name: ENC_FOLDER, type: "Scene" });
 async function uploadCanvas(cv, name) {
   const blob = await new Promise(res => cv.toBlob(res, "image/webp", 0.86));
@@ -830,7 +872,7 @@ async function uploadCanvas(cv, name) {
 /** The world data an encounter map is planned from: the survey around the point, the seed, paint and lines. */
 async function encounterInput(cx, cy, cols, rows) {
   const w = world(), { meta, data } = await loadSurvey(), m = Math.max(cols, rows) * SQ_FT / FT_PER_MI / 2 + 1.5;
-  return { seed: w.seed, slice: surveySlice(data, meta, { x0: cx - m, x1: cx + m, y0: cy - m, y1: cy + m }), paint: w.paint, lines: withProfiles(w, meta, data), pins: w.pins };
+  return { seed: w.seed, slice: surveySlice(data, meta, { x0: cx - m, x1: cx + m, y0: cy - m, y1: cy + m }), paint: w.paint, lines: await linesIn(w, meta, data, { x0: cx - m, x1: cx + m, y0: cy - m, y1: cy + m }), pins: w.pins };
 }
 /* ---------- the calendar: where in the year and the day we are ----------
    Simple Calendar (Reborn) when it is running, so the world's own months and seasons count; the coldest day is the middle of
@@ -1110,6 +1152,7 @@ Hooks.once("init", () => {
   game.settings.register(ID, "world", { scope: "world", config: false, type: Object, default: WORLD_DEFAULT });
   game.settings.register(ID, "sheetNav", { name: "Show sheets in the navigation bar", hint: "Off keeps the bar to the World Map and the active sheet; sheets stay in the Overland Sheets folder of the Scenes tab.", scope: "world", config: true, type: Boolean, default: false, onChange: () => { if (isActiveGM()) organizeSheets().catch(e => ui.notifications.error(e.message)); } });
   game.settings.register(ID, "survey", { scope: "world", config: false, type: Object, default: null });
+  game.settings.register(ID, "streams", { scope: "world", config: false, type: Object, default: null });
   game.settings.register(ID, PANEL_POS, { scope: "client", config: false, type: Object, default: {} });
   game.settings.register(ID, "heading", { scope: "world", config: false, type: Object, default: null });
   game.settings.register(ID, "explored", { scope: "world", config: false, type: Object, default: { version: 1, chunks: {}, harvested: {} } });

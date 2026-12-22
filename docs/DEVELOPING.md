@@ -8,6 +8,7 @@ How the code works and why it is built this way, for anyone changing it. User-fa
 |---|---|---|
 | `scripts/land.mjs` | World generation: lattice, terrain codes, heights, noise, line courses, paint, `buildLand`, `landFingerprint` | no |
 | `scripts/survey.mjs` | Reads the painted world map into one byte per mile; slices for a sheet | no |
+| `scripts/flow.mjs` | The small streams: where water runs across the whole surveyed world (`worldFlow`), and the finished streams of any frame (`streamsIn`) | no |
 | `scripts/story.mjs` | Storybook trees for sheets; `speciesAt` (tree species by terrain, wetness, forest age and altitude) | no |
 | `scripts/render.mjs` | `paintGround` and `renderMap` for sheet images | no |
 | `scripts/encounter.mjs` | Encounter maps: `planEncounter` (pure data), `squareCosts`, `readPlan` (a plan as plain data), `parseNotes`, `drawEncounter` (canvas) | no |
@@ -16,7 +17,7 @@ How the code works and why it is built this way, for anyone changing it. User-fa
 | `scripts/main.mjs` | Everything Foundry: settings, hooks, sheets, pins, gates, party sync, tools, dialogs, encounter scenes, API | yes |
 | `tools/build-sheet.py` | Copies the shared files into the companion web page between `/*SHARED-BEGIN*/` and `/*SHARED-END*/` | — |
 
-The first six files are pure so they run in a plain browser: generation and drawing are tested with Playwright outside Foundry, and the companion page uses the same code (land parity).
+The first seven files are pure so they run in a plain browser: generation and drawing are tested with Playwright outside Foundry, and the companion page uses the same code (land parity).
 
 ## Coordinates and determinism
 - World coordinates are **miles** from the world origin (a pin set with `setWorldOrigin`), x east, y north.
@@ -25,7 +26,7 @@ The first six files are pure so they run in a plain browser: generation and draw
 - `landFingerprint` is the guard that a change didn't alter the land: the module and the companion page must produce the same number for the same data.
 
 ## Data the module stores
-- World settings: `world` (seed, origin, pins, lines, paint), `survey` (survey metadata; the survey itself is a PNG in `assets/map-tools/`), `explored` (exploration store), `heading` (party's last travel direction, unit vector), `sheetNav`.
+- World settings: `world` (seed, origin, pins, lines, paint), `survey` (survey metadata; the survey itself is a PNG in `assets/map-tools/`), `streams` (key and path of the stream record, a PNG beside it), `explored` (exploration store), `heading` (party's last travel direction, unit vector), `sheetNav`.
 - **Apply to map asks before it moves a pin** (0.17.0, the GM's choice): `applyPasted` lists pins the pasted data puts elsewhere than the map has them and offers keep, move or cancel. `api.applySheet(data, scene, { keep })` asks nothing: a caller passes the ids of pins that stay.
 - Scene flags (`flags["lythara-survey-sheet"]`): `state` (sheets: frame, hexes, the survey slice with its height fields `sliceSea`/`sliceMass`, render key, fingerprint; `exportSheet` sends all three so the companion page gets real heights — a sheet saved before 0.11.3 gets them on its next refresh), `encounter` (encounter maps: centre, size, source scene, sliders, features, notes, crown mask `cover`, `generator`), `held` (an encounter map whose darkness the GM set by hand), `gate` (edge gate regions).
 - Every document the module creates carries a module flag (e.g. `enc`), so a rebuild deletes only the module's own documents, never the GM's.
@@ -54,6 +55,14 @@ Picked hexes plus a 3-mile margin, at 150 px per mile, capped near 16,000 px (We
 - *Relief* (`render.mjs`): lit from north-north-west; 500-ft contours two pixels wide; the lines between them drop out where they would run closer than 5 pixels.
 - *Fields* (`land.mjs`): what one village farms, 5 to 8 square miles by the seed.
 - *Lines in Foundry* (`drawHexLines`): roads and streams have a dark edge; a stream is drawn from its source and widens with the miles run (`streamRuns`), turned round when its heights say it was drawn from the mouth. The hex grid ranks last.
+
+**Small streams** (0.23.0, `flow.mjs`; Rhea said yes to the samples, 2026-12-22): creeks the land makes for itself, everywhere, between the ones the GM draws.
+- *One record for the world.* A stream's size depends on all the land above it, so the drainage is worked out once for every mile of the survey (`worldStreams` in `main.mjs`: about half a minute to a minute, with a notice) and kept as a PNG: direction, bed height, land drained. `flowKey` says when to do it again: survey, seed, lines, a village moved to another mile, `FLOW_VERSION`.
+- *How:* from the sea and the edges inland, lowest first, each mile drains to its steepest neighbour, over the lowest rim of any hollow, so nothing loops. A stream is drawn where 10 square miles drain; side streams under about three miles are dropped. Roads count 90 ft and villages 200 ft higher, so streams cross a road and go round a village.
+- *The GM's water wins.* The miles on a drawn creek or river pass their water along its course; streams end on it, at its height, never cross it, and are drawn smaller than it is there. Past its last point the water runs on as a stream.
+- *No frame shows.* A mile's piece (`piece` in `streamsIn`) depends on that mile and its neighbours only, so sheets that overlap and encounter maps agree to the last digit, and Extend moves nothing. Keep it so: no numbering, noise or length that starts at the frame's edge.
+- *In the code* a small stream is a line with `auto: true` whose points are finished (`x, y, h, cut, run, turn`): `lineCourse` hands them back as they are, `profileKey` and the profiles leave them out, and `buildLand` cuts one shared valley for all of them. `run` is the length a stream of that size has, not the distance along the line; widths come from it (`streamFt`, `streamRuns`).
+- A sheet keeps its own streams in `state.streams`, which every page draws from; `exportSheet` sends them as `streams`, apart from the GM's `lines`, and `applySheet` never takes them in.
 
 **Gates** (`gatesOf` in `rules.mjs`): one stretch of a sheet's edge leads to one sheet, the neighbour sharing the most ground, and no point lies in two gates. Nothing is ever set down inside a gate strip (`clearOfGates`): Foundry would send it on.
 
