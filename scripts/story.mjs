@@ -26,6 +26,8 @@ export function makeStory(land, close = null) {
   const forest = t => t === 2 || t === 3, open = t => t === 0 || t === 1;
   const isEdge = (x, y, n = .42) => forest(tAt(x + n, y)) || forest(tAt(x - n, y)) || forest(tAt(x, y + n)) || forest(tAt(x, y - n));
   const openNear = (x, y, n = .8) => open(tAt(x + n, y)) || open(tAt(x - n, y)) || open(tAt(x, y + n)) || open(tAt(x, y - n));
+  /* open ground is bare for miles and then has a thicket: scrub and lone trees gather in the folds and by water, not evenly */
+  const gathers = (x, y) => creekDist(x, y) < .3 || fbm(x / 1.3, y / 1.3, 2, s0 + 67) > (reliefAt(x, y) < STORY_HOLLOW ? .52 : .68);
   /* altitude: woods turn from broadleaf to mixed to conifer as the ground climbs into the mountains (HEIGHTS.mtnMin is 2,000 ft;
      snow-capped crags here stand near 3,400 ft). 0 at 1,800 ft, 1 at 2,600 ft, at the origin's latitude; the bands fall 330 ft
      for each degree north (measured in eastern North America), so about five degrees north even low ground is mixed forest. */
@@ -44,7 +46,7 @@ export function makeStory(land, close = null) {
     if (close && t !== 4 && t !== 6) return speciesClose(x, y, t);
     const k = Math.round(x * 97), m = Math.round(y * 97), h = hash(k, m, 31), h2 = hash(k, m, 32), h3 = hash(k, m, 33), pick = (kind, pal) => ({ kind, col: P[pal || kind][(h3 * P[pal || kind].length) | 0] });
     if (t === 4) { if (h < .25) return null; return h < .78 ? pick("willow") : pick("birch"); }
-    if (open(t)) { if (isEdge(x, y) && h < .1) return pick("birch"); if (creekDist(x, y) < .2 && h < .18) return pick("willow"); if (t === 1 && h < .012) return pick("oakS", "oak"); return null; }
+    if (open(t)) { if (isEdge(x, y) && h < .1) return pick("birch"); if (creekDist(x, y) < .2 && h < .18) return pick("willow"); if (t === 1 && h < .06 && gathers(x, y)) return pick("oakS", "oak"); return null; }
     if (t === 6) { if (isEdge(x, y) && h < .12) return pick("birch"); if (h < .03) return riseAt(x, y) > 600 ? pick("pine") : pick("oakS", "oak"); return null; }
     if (!forest(t)) return null;
     if (creekDist(x, y) < .3 && h < .55) return pick("willow");
@@ -53,9 +55,9 @@ export function makeStory(land, close = null) {
     if (e < STORY_HOLLOW && t === 3) return h < .72 ? pick("hemlock") : pick("dark", "old");
     if (e < STORY_HOLLOW - .05 && h < .25) return pick("hemlock");
     if (e > STORY_RIDGE && h < .55) return pick("pine");
-    if (openNear(x, y) && h < .55) return pick("birch");
+    if (openNear(x, y, .25) && h < .45) return pick("birch");   /* a birch seeds within a few hundred feet, so only the cells that touch open ground */
     if (t === 3) { if (beechy > .52) return h < .8 ? pick("beech") : pick("oak"); return h < .75 ? pick("oak") : pick("beech"); }
-    if (h < (Math.hypot(x, y) < 8 ? .42 : .22)) return pick("birch");
+    if (fbm(x / .5, y / .5, 2, s0 + 63) > (Math.hypot(x, y) < 3 ? .5 : .68) && h < .6) return pick("birch");   /* stands coming back after cutting: thick near the village, few beyond its reach */
     return h < .72 ? pick("oakS", "oak") : pick("beechS", "beech");
   }
   /* the same woods up close, by what was measured in them (logs of the cartography study, December 2026): willow only along the water's own
@@ -103,6 +105,8 @@ export function makeStory(land, close = null) {
     willow(c, px, py, k, col) { const W = 10.5 * k, H = 6.2 * k, cy = py - 15 * k; foot(c, px, py, W); trunk(c, px, py, 1.9 * k, 13 * k); const st = [[-1, .55], [-.72, .95], [-.42, .72], [-.14, 1.05], [.16, .78], [.45, 1], [.74, .7], [1, .5]];
       const hang = (w, sty) => { c.strokeStyle = sty; c.lineWidth = w; c.beginPath(); st.forEach(([a, l]) => { const X = px + a * W; c.moveTo(X, cy - H * .1); c.quadraticCurveTo(X + a * 1.6 * k, cy + H * .9 * l, X + a * .8 * k, cy + H * 2 * l); }); c.stroke(); };
       hang(3.5 * k, INKT); hang(2.5 * k, shadeCol(col, -16)); lobes(c, px, cy - H * .15, W * .92, H, col, 5, sd(px, py, .021, .004)); } };
+  /* half width and height of each tree as drawn, to keep it off lines and numbers */
+  const SIZE = { oak: [15, 32], oakS: [11, 23], dark: [18, 37], beech: [12, 42], beechS: [9, 30], birch: [7, 30], hemlock: [10, 33], pine: [10, 29], willow: [11, 22] };
   function scrub(c, px, py, k, col) { c.strokeStyle = INKT; c.lineWidth = .8 * LW; c.fillStyle = col; [[-3, 0, 2.8], [2.6, .6, 3.1], [0, -2, 3.1]].forEach(p => { c.beginPath(); c.arc(px + p[0] * k, py + p[1] * k, p[2] * k, 0, 6.3); c.fill(); c.stroke(); }); }
   function reeds(c, px, py, k) { c.strokeStyle = "#3f5236"; c.lineWidth = 1.1 * LW; c.beginPath(); c.moveTo(px - 3 * k, py); c.lineTo(px - 4 * k, py - 5 * k); c.moveTo(px, py); c.lineTo(px, py - 7 * k); c.moveTo(px + 3 * k, py); c.lineTo(px + 4 * k, py - 5 * k); c.stroke(); }
   function understory(c, wx, wy, t, px, py, r3, r4, K) {
@@ -110,7 +114,7 @@ export function makeStory(land, close = null) {
     if (t === 0 && r3 < .4) { c.strokeStyle = "rgba(96,76,34,.34)"; c.lineWidth = 1.1 * LW; c.beginPath(); c.moveTo(px - 6 * K, py); c.lineTo(px + 6 * K, py + K); c.stroke(); }
     else if (t === 4 && r3 < .3) reeds(c, px, py, k);
     else if (open(t) && isEdge(wx, wy) && r3 < .34) scrub(c, px, py, k, P.oak[(r4 * 4) | 0]);
-    else if (t === 1 && r3 < .05) scrub(c, px, py, k, P.oak[(r4 * 4) | 0]);
+    else if (t === 1 && r3 < .3 && gathers(wx, wy)) scrub(c, px, py, k, P.oak[(r4 * 4) | 0]);
     else if (t === 6 && r3 < .16 && (style.hills === "marks" || style.hills === "both")) { const q = 9 * K; c.fillStyle = "#d8c9a3"; c.strokeStyle = "#4d4231"; c.lineWidth = LW; c.beginPath(); c.moveTo(px - q, py + q * .6); c.lineTo(px, py - q * .7); c.lineTo(px + q, py + q * .6); c.closePath(); c.fill(); c.stroke(); }
     else if (t === 6 && r3 < .07) { c.strokeStyle = "rgba(80,66,40,.45)"; c.lineWidth = 1.1 * LW; c.beginPath(); c.moveTo(px - 5 * K, py); c.lineTo(px + 5 * K, py - K); c.stroke(); }
     else if (t === 5 && style.water === "paper" && r3 < .05 && land.shoreAt(wx, wy) > .9) { const q = 6 * K; c.strokeStyle = style.water === "paper" ? "rgba(60,80,90,.5)" : "rgba(220,236,240,.45)"; c.lineWidth = 1.1 * LW; c.beginPath(); c.moveTo(px - 2 * q, py); c.quadraticCurveTo(px - q, py - q * .5, px, py); c.quadraticCurveTo(px + q, py + q * .5, px + 2 * q, py); c.stroke(); }
@@ -146,15 +150,20 @@ export function makeStory(land, close = null) {
   /* Draw every tree in a view. sp is grid spacing in miles; K scales the art. Trees keep fixed places on the land. */
   function draw(c, V, sp, K, lw) {
     LW = lw; c.lineJoin = "round"; c.lineCap = "round";
+    /* what no tree may cover: roads and streams (Foundry draws them over the picture), and every number on it. Boxes in canvas pixels, in 64-px bins */
+    const bins = new Map(), keep = (x0, y0, x1, y1) => { for (let j = y0 >> 6; j <= y1 >> 6; j++) for (let i = x0 >> 6; i <= x1 >> 6; i++) { const q = i + "," + j; (bins.get(q) ?? bins.set(q, []).get(q)).push([x0, y0, x1, y1]); } };
+    const blocked = (x0, y0, x1, y1) => { for (let j = y0 >> 6; j <= y1 >> 6; j++) for (let i = x0 >> 6; i <= x1 >> 6; i++) for (const b of bins.get(i + "," + j) ?? []) if (b[0] < x1 && b[2] > x0 && b[1] < y1 && b[3] > y0) return true; return false; };
+    for (const l of land.lines ?? []) { const P = l.course ?? []; for (let i = 1; i < P.length; i++) { const ax = V.X(P[i - 1].x), ay = V.Y(P[i - 1].y), bx = V.X(P[i].x), by = V.Y(P[i].y), n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / (6 * K))), r = 3 * K;
+      if (Math.max(ax, bx) < V.X(V.x0) - 60 * K || Math.min(ax, bx) > V.X(V.x1) + 60 * K || Math.max(ay, by) < V.Y(V.y1) - 60 * K || Math.min(ay, by) > V.Y(V.y0) + 60 * K) continue;
+      for (let k = 0; k < n; k++) { const x = ax + (bx - ax) * k / n, y = ay + (by - ay) * k / n; keep(x - r, y - r, x + r, y + r); } } }
     const gs = s0 + 101, grid = (spacing, seedOff, fn) => {
       const n0 = Math.floor(V.x0 / spacing) - 1, n1 = Math.ceil(V.x1 / spacing) + 1, m0 = Math.floor(V.y0 / spacing) - 1, m1 = Math.ceil(V.y1 / spacing) + 1;
       for (let m = m1; m >= m0; m--) for (let n = n0; n <= n1; n++) {
         const a = Math.round(n * spacing * 64), b = Math.round(m * spacing * 64), wx = (n + hash(a, b, gs + seedOff)) * spacing, wy = (m + hash(a, b, gs + seedOff + 1)) * spacing;
         if (wx < land.x0 || wx > land.x1 || wy < land.y0 || wy > land.y1) continue;
-        fn(wx, wy, tAt(wx, wy), V.X(wx), V.Y(wy), hash(a, b, gs + seedOff + 2), hash(a, b, gs + seedOff + 3));
+        fn(wx, wy, tAt(wx, wy), V.X(wx), V.Y(wy), hash(a, b, gs + seedOff + 2), hash(a, b, gs + seedOff + 3), n, m);
       }
     };
-    grid(sp * .64, 20, (wx, wy, t, px, py, r3, r4) => understory(c, wx, wy, t, px, py, r3, r4, K));
     if (style.hills === "hummocks" || style.hills === "both") grid(sp * 2.8, 40, (wx, wy, t, px, py, r3, r4) => { if (t === 6 && r3 < .75 && tAt(wx - .35, wy) === 6 && tAt(wx + .35, wy) === 6) hummock(c, px, py, K, r3, r4); });
     if (style.hills === "contours" || style.hills === "tinted") {
       /* contour labels: every 500 ft line gets a number where it crosses open ground */
@@ -166,7 +175,8 @@ export function makeStory(land, close = null) {
         const lo = Math.min(e0, e1), hi = Math.max(e0, e1), n = Math.ceil(lo / lv); if (n * lv > hi || n === 0) return;
         const f = (n * lv - e0) / (e1 - e0), lx = wx + .6 * f, ly = wy, ft = n * 500;
         const gx = elevAt(lx + .3, ly) - elevAt(lx - .3, ly), gy = elevAt(lx, ly + .3) - elevAt(lx, ly - .3), ang = Math.atan2(-gy, gx) + Math.PI / 2;
-        const X = V.X(lx), Y = V.Y(ly);
+        const X = V.X(lx), Y = V.Y(ly), pad = 20 * K; if (X < V.X(V.x0) + pad || X > V.X(V.x1) - pad || Y < V.Y(V.y1) + pad || Y > V.Y(V.y0) - pad) return;   /* no number cut by the edge */
+        if (blocked(X - 14 * K, Y - 9 * K, X + 14 * K, Y + 9 * K)) return; keep(X - 16 * K, Y - 10 * K, X + 16 * K, Y + 10 * K);
         c.save(); c.translate(X, Y); c.rotate(ang > Math.PI / 2 || ang < -Math.PI / 2 ? ang + Math.PI : ang);
         const tw = c.measureText(String(ft)).width; c.fillStyle = "rgba(232,226,200,.85)"; c.fillRect(-tw / 2 - 2 * K, -7 * K, tw + 4 * K, 14 * K);
         c.fillStyle = "#4a3f2e"; c.fillText(String(ft), 0, 0); c.restore();
@@ -178,6 +188,7 @@ export function makeStory(land, close = null) {
         if (t === 5) return; const e = elevAt(wx, wy); if (riseAt(wx, wy) < 250) return;
         for (const [dx, dy] of [[.5, 0], [-.5, 0], [0, .5], [0, -.5], [.35, .35], [-.35, .35], [.35, -.35], [-.35, -.35]]) if (elevAt(wx + dx, wy + dy) > e) return;
         const ft = Math.round(e / 10) * 10, label = ft.toLocaleString("en-US"), q = 5 * K;
+        if (px < V.X(V.x0) + 8 * K || px > V.X(V.x1) - 48 * K || py < V.Y(V.y1) + 10 * K || py > V.Y(V.y0) - 10 * K) return; keep(px - 7 * K, py - 9 * K, px + 44 * K, py + 9 * K);
         c.fillStyle = "#2d2925"; c.beginPath(); c.moveTo(px, py - q); c.lineTo(px + q * .9, py + q * .6); c.lineTo(px - q * .9, py + q * .6); c.closePath(); c.fill();
         c.font = `600 ${Math.max(10, 11 * K)}px "Barlow", "Segoe UI", sans-serif`; c.textAlign = "left"; c.textBaseline = "middle";
         const tw = c.measureText(label).width; c.fillStyle = "rgba(240,236,220,.85)"; c.fillRect(px + q * 1.3, py - 7 * K, tw + 4 * K, 14 * K);
@@ -191,7 +202,12 @@ export function makeStory(land, close = null) {
       grid(sp * 2.2, 80, (wx, wy, t, px, py, r3, r4) => { const e = elevAt(wx, wy); if (mtn(t) && r3 < .5 && riseAt(wx, wy) > 2500 && riseAt(wx, wy) < 4500) peak(c, px, py, K, r3 * 2, r4, e > snowlineAt(wy), .5); });
       grid(sp * 3.2, 60, (wx, wy, t, px, py, r3, r4) => { const e = elevAt(wx, wy); if (mtn(t) && riseAt(wx, wy) > 4000 && crest(wx, wy, .3)) peak(c, px, py, K, r3, r4, e > snowlineAt(wy)); });
     }
-    grid(sp, 0, (wx, wy, t, px, py, r3) => { const s = speciesAt(wx, wy, t); if (s) TREE[s.kind](c, px, py, K * (.86 + r3 * .32), s.col); });
+    grid(sp * .64, 20, (wx, wy, t, px, py, r3, r4) => { if (!blocked(px - 6 * K, py - 7 * K, px + 6 * K, py + 5 * K)) understory(c, wx, wy, t, px, py, r3, r4, K); });
+    /* no two trees trunk to trunk: of two closer than .55 of the spacing, the one with the lower draw goes. Told from the lattice alone, so overlapping sheets agree */
+    const spot = (n, m) => { const a = Math.round(n * sp * 64), b = Math.round(m * sp * 64); return [n + hash(a, b, gs), m + hash(a, b, gs + 1), hash(a, b, gs + 7)]; };
+    const crowded = (n, m) => { const [x, y, q] = spot(n, m); for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) if (i || j) { const [a, b, z] = spot(n + i, m + j); if (z > q && Math.hypot(a - x, (b - y) * 1.3) < .5) return true; } return false; };
+    grid(sp, 0, (wx, wy, t, px, py, r3, r4, n, m) => { const s = speciesAt(wx, wy, t); if (!s || crowded(n, m)) return;
+      const k = K * (.86 + r3 * .32), [W, H] = SIZE[s.kind]; if (blocked(px - W * k, py - H * k, px + W * k, py + 3 * K)) return; TREE[s.kind](c, px, py, k, s.col); });
   }
   return { draw, speciesAt };
 }

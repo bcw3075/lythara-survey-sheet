@@ -25,14 +25,14 @@ export function paintGround(land, buf, w, h, V, contours) {
   const ivl = e => e < 2500 ? 100 : e < 5000 ? 250 : 500;
   /* smooth height at a true (unjittered) world point, for clean contour lines */
   const eAt = (x, y) => { const fi = x * inv - land.i0 - .5, fj = land.j1 - y * inv - .5, i = Math.floor(fi), j = Math.floor(fj); if (i < 0 || j < 0 || i >= GW - 1 || j >= GH - 1) return -1; const u = fi - i, v = fj - j, k = j * GW + i; return (E[k] * (1 - u) + E[k + 1] * u) * (1 - v) + (E[k + GW] * (1 - u) + E[k + GW + 1] * u) * v; };
-  const prevRow = contourMap ? new Int16Array(w).fill(-1) : null;
+  const prevRow = contourMap ? new Int16Array(w).fill(-1) : null, prevIdx = contourMap ? new Uint8Array(w) : null;
   const mix = (col, c2, a) => u32(cl((col & 255) * (1 - a) + c2[0] * a), cl(((col >> 8) & 255) * (1 - a) + c2[1] * a), cl(((col >> 16) & 255) * (1 - a) + c2[2] * a));
   const T = land.terrain, E = land.elev, B = land.base, WET = land.wet, SH = land.shore, HAND = land.byHand, GW = land.gw, GH = land.gh, inv = 1 / CELL, lastT = new Int16Array(w + 1).fill(-1), fine = V.ppm > 70;
-  /* hillshade from the slope in feet per cell; 40 ft across a cell (320 ft per mile) is a full shade step */
-  if (!land.shade) { const S = land.shade = new Float32Array(GW * GH); for (let j = 1; j < GH - 1; j++) for (let i = 1; i < GW - 1; i++) { const k = j * GW + i; S[k] = Math.max(-5, Math.min(5, (E[k + 1] - E[k - 1] + E[k + GW] - E[k - GW]) / 40)); } }
+  /* hillshade from the slope in feet per cell, lit from the north-north-west (it reads as relief most reliably from there); 40 ft across a cell (320 ft per mile) is a full shade step */
+  if (!land.shade) { const S = land.shade = new Float32Array(GW * GH); for (let j = 1; j < GH - 1; j++) for (let i = 1; i < GW - 1; i++) { const k = j * GW + i; S[k] = Math.max(-5, Math.min(5, ((E[k + 1] - E[k - 1]) * .54 + (E[k + GW] - E[k - GW]) * 1.31) / 40)); } }
   const shade = land.shade;
   for (let py = 0; py < h; py++) {
-    const wy = V.wy(py + .5), snowline = snowlineAt(wy); let leftT = -1, leftL = -1;
+    const wy = V.wy(py + .5), snowline = snowlineAt(wy); let leftT = -1, leftL = -1, leftH = 0;
     for (let px = 0; px < w; px++) {
       const wx = V.wx(px + .5), a1 = (wx * 5.1 * 25.6) | 0, b1 = (wy * 5.1 * 25.6) | 0, n1 = TBL[(b1 & 255) << 8 | (a1 & 255)], a2 = (wy * 4.3 * 25.6 + 71) | 0, b2 = (wx * 4.3 * 25.6 + 13) | 0, n2 = TBL[(b2 & 255) << 8 | (a2 & 255)];
       let dx = (n1 - .5) * .34, dy = (n2 - .5) * .34;
@@ -53,8 +53,13 @@ export function paintGround(land, buf, w, h, V, contours) {
         /* contour lines every 100 ft, every 500 ft darker. L is the height in feet of the contour just below a pixel; the pixel is on a line
            when that differs from the pixel left or above it, and on a dark one when a multiple of 500 ft lies between them. In feet, not
            steps: the step changes at 2,500 and 5,000 ft, and counting steps drew those two lines partly dark and partly light. */
-        const ee = t === 5 ? -1 : eAt(wx, wy), L = ee < 0 ? -1 : Math.floor(ee / ivl(ee)) * ivl(ee), up = prevRow[px];
-        if (L >= 0 && ((leftL >= 0 && leftL !== L) || (up >= 0 && up !== L))) { const a = leftL < 0 ? L : leftL, b = up < 0 ? L : up, idx = Math.floor(Math.max(L, a, b) / 500) !== Math.floor(Math.min(L, a, b) / 500), w = (rough || open) ? 1 : .75; col = mix(col, [58, 48, 34], (idx ? .7 : .38) * w); }
+        let heavy = 0; const ee = t === 5 ? -1 : eAt(wx, wy), L = ee < 0 ? -1 : Math.floor(ee / ivl(ee)) * ivl(ee), up = prevRow[px];
+        if (L >= 0 && ((leftL >= 0 && leftL !== L) || (up >= 0 && up !== L))) { const a = leftL < 0 ? L : leftL, b = up < 0 ? L : up, idx = Math.floor(Math.max(L, a, b) / 500) !== Math.floor(Math.min(L, a, b) / 500), w = (rough || open) ? 1 : .75;
+          /* where the lines would close up (under 5 px apart) only the 500-ft ones are drawn */
+          const steep = Math.hypot(E[k + 1] - E[k - 1], E[k + GW] - E[k - GW]) / (2 * CELL) * 5 > ivl(L) * V.ppm;
+          if (idx) { heavy = 1; col = mix(col, [48, 38, 26], .8 * w); } else if (!steep) col = mix(col, [58, 48, 34], .34 * w); }
+        if (!heavy && (leftH || prevIdx[px])) col = mix(col, [48, 38, 26], .62);   /* the 500-ft lines are two pixels wide */
+        prevIdx[px] = heavy; leftH = heavy;
         leftL = L; prevRow[px] = L;
       }
       if (SH && t === 5) {
