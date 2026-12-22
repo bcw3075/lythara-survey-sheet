@@ -356,6 +356,8 @@ Found by running the generator over many spots and the party, pin and gate code 
 
 - **SS-45** (0.17.1): without Simple Calendar the hour counted from midnight, not from PF2e's `worldCreatedOn`, so darkness could disagree with the World Clock on screen.
 
+- **From the cartography study** (0.18.0, 2026-12-22): fallen logs were never drawn; one contour line had two weights at 2,500 and 5,000 ft; high woods turned to autumn the day after midsummer and leaves came out in mid-April; the creek climbed as much as 77 ft; snow was drawn white in summer at any height; the snowline and the conifer band fell north at the wrong rates. Two independent reviews of the change found 21 things, all fixed before release except one: an encounter map in spring or autumn takes how much snow lies on open ground from the height at its middle, so extending it on a steep slope can change that a little.
+
 Open from the same check: an Extend that fails after its pictures are uploaded can leave the map half changed (rare).
 
 ## What was checked

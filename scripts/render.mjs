@@ -1,5 +1,5 @@
 /* Draws a sheet's land into a canvas for Foundry. The sheet artifact draws the same land with the same code. */
-import { CELL, buildLand, landFingerprint } from "./land.mjs";
+import { CELL, T as TERRAIN, TUNDRA, bareGround, snowEdge, buildLand, landFingerprint, snowlineAt } from "./land.mjs";
 import { STORY_GROUND, STYLE, makeStory } from "./story.mjs";
 import { makeSliceReader } from "./survey.mjs";
 
@@ -27,29 +27,34 @@ export function paintGround(land, buf, w, h, V, contours) {
   const eAt = (x, y) => { const fi = x * inv - land.i0 - .5, fj = land.j1 - y * inv - .5, i = Math.floor(fi), j = Math.floor(fj); if (i < 0 || j < 0 || i >= GW - 1 || j >= GH - 1) return -1; const u = fi - i, v = fj - j, k = j * GW + i; return (E[k] * (1 - u) + E[k + 1] * u) * (1 - v) + (E[k + GW] * (1 - u) + E[k + GW + 1] * u) * v; };
   const prevRow = contourMap ? new Int16Array(w).fill(-1) : null;
   const mix = (col, c2, a) => u32(cl((col & 255) * (1 - a) + c2[0] * a), cl(((col >> 8) & 255) * (1 - a) + c2[1] * a), cl(((col >> 16) & 255) * (1 - a) + c2[2] * a));
-  const T = land.terrain, E = land.elev, B = land.base, WET = land.wet, SH = land.shore, GW = land.gw, GH = land.gh, inv = 1 / CELL, lastT = new Int16Array(w + 1).fill(-1), fine = V.ppm > 70;
+  const T = land.terrain, E = land.elev, B = land.base, WET = land.wet, SH = land.shore, HAND = land.byHand, GW = land.gw, GH = land.gh, inv = 1 / CELL, lastT = new Int16Array(w + 1).fill(-1), fine = V.ppm > 70;
   /* hillshade from the slope in feet per cell; 40 ft across a cell (320 ft per mile) is a full shade step */
   if (!land.shade) { const S = land.shade = new Float32Array(GW * GH); for (let j = 1; j < GH - 1; j++) for (let i = 1; i < GW - 1; i++) { const k = j * GW + i; S[k] = Math.max(-5, Math.min(5, (E[k + 1] - E[k - 1] + E[k + GW] - E[k - GW]) / 40)); } }
   const shade = land.shade;
   for (let py = 0; py < h; py++) {
-    const wy = V.wy(py + .5); let leftT = -1, leftL = -1;
+    const wy = V.wy(py + .5), snowline = snowlineAt(wy); let leftT = -1, leftL = -1;
     for (let px = 0; px < w; px++) {
       const wx = V.wx(px + .5), a1 = (wx * 5.1 * 25.6) | 0, b1 = (wy * 5.1 * 25.6) | 0, n1 = TBL[(b1 & 255) << 8 | (a1 & 255)], a2 = (wy * 4.3 * 25.6 + 71) | 0, b2 = (wx * 4.3 * 25.6 + 13) | 0, n2 = TBL[(b2 & 255) << 8 | (a2 & 255)];
       let dx = (n1 - .5) * .34, dy = (n2 - .5) * .34;
       if (fine) { const a3 = (wx * 61) | 0, b3 = (wy * 61) | 0, n3 = TBL[(b3 & 255) << 8 | (a3 & 255)]; dx += (n3 - .5) * .05; dy += (n1 - .5) * .03 + (n3 - .5) * .03; }
       const fi = (wx + dx) * inv - land.i0, fj = land.j1 - (wy + dy) * inv, i = Math.floor(fi), j = Math.floor(fj);
       if (i < 1 || j < 1 || i >= GW - 2 || j >= GH - 2) { buf[py * w + px] = PAPER; leftT = -1; lastT[px] = -1; continue; }
-      const k = j * GW + i, t = T[k], u = fi - i, v = fj - j, a4 = (wx * 23) | 0, b4 = (wy * 23) | 0, m1 = TBL[(b4 & 255) << 8 | (a4 & 255)], a5 = (wx * 83) | 0, b5 = (wy * 83) | 0, m2 = TBL[(b5 & 255) << 8 | (a5 & 255)];
+      const k = j * GW + i, u = fi - i, v = fj - j, a4 = (wx * 23) | 0, b4 = (wy * 23) | 0, m1 = TBL[(b4 & 255) << 8 | (a4 & 255)], a5 = (wx * 83) | 0, b5 = (wy * 83) | 0, m2 = TBL[(b5 & 255) << 8 | (a5 & 255)];
+      /* a sheet shows the land in summer: white lies only where snow lasts the year round, by height and latitude, whatever the World Map
+         shows (snow the GM painted by hand on the sheet stays). Its lower edge wanders some 200 ft up and down. */
+      const e = (E[k] * (1 - u) + E[k + 1] * u) * (1 - v) + (E[k + GW] * (1 - u) + E[k + GW + 1] * u) * v;
+      let t = T[k]; if (t === TERRAIN.snow || t === TERRAIN.crag) { if (HAND?.[k]) { /* paint wins */ } else if (e + snowEdge(n1, n2, m1) >= snowline) t = TERRAIN.snow; else if ((t = bareGround(t, e - B[k])) === TUNDRA) t = TERRAIN.rough; }
       const hs = (shade[k] * (1 - u) + shade[k + 1] * u) * (1 - v) + (shade[k + GW] * (1 - u) + shade[k + GW + 1] * u) * v;
       const rough = t === 6 || t === 8 || t === 9, open = t === 0 || t === 1, hs2 = rough ? hs * (contourMap ? 3.2 : 2.4) : (contourMap && open ? hs * 1.3 : hs);
       let col = PAL[t * 16 + Math.max(0, Math.min(15, (7.5 + hs2 + (m1 - .5) * 5 + (m2 - .5) * 2.4) | 0))];
-      const e = (E[k] * (1 - u) + E[k + 1] * u) * (1 - v) + (E[k + GW] * (1 - u) + E[k + GW + 1] * u) * v;
       if (tinted && rough) { const z = Math.max(0, Math.min(3.999, (e - B[k] - 300) / 1500)), a = z | 0, f = z - a, c1 = TINT[a], c2 = TINT[a + 1]; col = mix(col, [c1[0] + (c2[0] - c1[0]) * f, c1[1] + (c2[1] - c1[1]) * f, c1[2] + (c2[2] - c1[2]) * f], .55); }
       if ((contours && t !== 5) || (relief && rough)) { const q = rough ? 1 / 110 : 1 / 70; if (((e * q) | 0) !== ((E[k] * q) | 0)) col = (col & 0xff000000) | ((col >> 1) & 0x7f7f7f); }
       if (contourMap) {
-        /* contour lines every 100 ft, every 500 ft darker: a pixel is on a line when its level differs from the pixel left or above it */
-        const ee = t === 5 ? -1 : eAt(wx, wy), L = ee < 0 ? -1 : Math.floor(ee / ivl(ee)), up = prevRow[px];
-        if (L >= 0 && ((leftL >= 0 && leftL !== L) || (up >= 0 && up !== L))) { const top = Math.max(L, leftL, up), idx = (top * ivl(ee)) % 500 === 0, w = (rough || open) ? 1 : .75; col = mix(col, [58, 48, 34], (idx ? .7 : .38) * w); }
+        /* contour lines every 100 ft, every 500 ft darker. L is the height in feet of the contour just below a pixel; the pixel is on a line
+           when that differs from the pixel left or above it, and on a dark one when a multiple of 500 ft lies between them. In feet, not
+           steps: the step changes at 2,500 and 5,000 ft, and counting steps drew those two lines partly dark and partly light. */
+        const ee = t === 5 ? -1 : eAt(wx, wy), L = ee < 0 ? -1 : Math.floor(ee / ivl(ee)) * ivl(ee), up = prevRow[px];
+        if (L >= 0 && ((leftL >= 0 && leftL !== L) || (up >= 0 && up !== L))) { const a = leftL < 0 ? L : leftL, b = up < 0 ? L : up, idx = Math.floor(Math.max(L, a, b) / 500) !== Math.floor(Math.min(L, a, b) / 500), w = (rough || open) ? 1 : .75; col = mix(col, [58, 48, 34], (idx ? .7 : .38) * w); }
         leftL = L; prevRow[px] = L;
       }
       if (SH && t === 5) {

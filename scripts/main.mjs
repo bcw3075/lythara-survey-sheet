@@ -1,6 +1,6 @@
 import { PPM, renderMap } from "./render.mjs";
-import { CELL, lineCourse, T as TERRAIN } from "./land.mjs";
-import { classifyImage, surveyToPng, surveyFromPng, surveySlice, SURVEY_FILE, SURVEY_VERSION } from "./survey.mjs";
+import { CELL, lineCourse, T as TERRAIN, TUNDRA, groundReader, isStream, profileKey, streamProfiles } from "./land.mjs";
+import { classifyImage, surveyToPng, surveyFromPng, surveySlice, makeSliceReader, SURVEY_FILE, SURVEY_VERSION } from "./survey.mjs";
 import { harvestScene, restoreScene, growExplored, syncExploration, exploredArea } from "./explore.mjs";
 import { planEncounter, drawEncounter, parseNotes, squareCosts, readPlan, readLand as landOfPlan, LAND_SCHEMA, TRUNK_THIN, TRUNK_THICK, trunkCover, FT_PER_MI, SQ_FT } from "./encounter.mjs";
 import { num, cleanPins, movedPins, cleanLines, cleanPaint, cleanHexes, gatesOf, outside, costRects, sunTimes, darknessAt, entrySquare, partySpots } from "./rules.mjs";
@@ -9,7 +9,7 @@ const ID = "lythara-survey-sheet";
 const IMAGE_DIR = "assets/map-tools";
 const PIN_FOLDER = "Survey Sheet Pins";
 const KIND_ICON = { village: "icons/svg/village.svg", camp: `modules/${ID}/icons/camp.svg`, ruin: `modules/${ID}/icons/ruin.svg`, gate: `modules/${ID}/icons/gate.svg`, site: `modules/${ID}/icons/site.svg` };
-const RENDER_VERSION = 8, MAX_PX = 16000, MARGIN = 3;
+const RENDER_VERSION = 9, MAX_PX = 16000, MARGIN = 3;
 const PIN_STYLE = { hasBackground: false, alwaysShowTooltip: true, dropShadowEnabled: true, dropShadowColor: "#000000", dropShadowAlpha: 0.8, dropShadowDistance: 0, dropShadowBlur: 2, dropShadowAngle: 0, strokeColor: "#000000", strokeAlpha: 1, strokeThickness: 4 };
 
 const FP = () => foundry.applications.apps.FilePicker.implementation;
@@ -319,6 +319,19 @@ async function linkOnMap(scene, frame, g) {
   await map.createEmbeddedDocuments("Note", [{ x: Math.round(c.x), y: Math.round(c.y), entryId: entry.id, text: scene.name, global: true, iconSize: 32, fontSize: 12, textColor: "#ffffff", texture: { src: `modules/${ID}/icons/site.svg` }, flags: { [ID]: { sheet: scene.id }, "more-pin-options": PIN_STYLE } }]);
 }
 
+/** The world's lines with every creek's and river's height along its whole course (streamProfiles), so each sheet and encounter map it
+    crosses gives it the same bed. Worked out from the full survey, kept until the lines, the seed or the survey change. */
+let profKey = null, profLines = null;
+function withProfiles(w, meta, data) {
+  const key = JSON.stringify([meta.date, meta.origin, w.seed, w.lines]); if (key === profKey) return profLines;
+  const lines = w.lines ?? [], on = lines.filter(isStream), of = profileKey(lines, w.seed);
+  const P = streamProfiles(on.map(l => { const course = lineCourse(l, w.seed), xs = course.map(p => p.x), ys = course.map(p => p.y);
+    const r = makeSliceReader(surveySlice(data, meta, { x0: Math.min(...xs) - 3, x1: Math.max(...xs) + 3, y0: Math.min(...ys) - 3, y1: Math.max(...ys) + 3 }));
+    return { course, ground: groundReader(r, w.seed | 0), inside: r.inside }; }));
+  profLines = lines.map(l => isStream(l) ? { ...l, profile: { ...P[on.indexOf(l)], of } } : l);
+  profKey = key; return profLines;
+}
+
 /** Draw a sheet's land from the world data. Skips the image when nothing that shapes land has changed. */
 export async function renderSheet(scene, { force = false } = {}) {
   if (!game.user.isGM) throw new Error("Only a GM can update the map.");
@@ -329,7 +342,7 @@ export async function renderSheet(scene, { force = false } = {}) {
   let map;
   if (!force && st.renderKey === key) map = { fingerprint: st.fingerprint, skipped: true };
   else {
-    const R = renderMap({ seed: w.seed, frame: st.frame, slice, paint: w.paint, lines: w.lines, pins: w.pins });
+    const R = renderMap({ seed: w.seed, frame: st.frame, slice, paint: w.paint, lines: withProfiles(w, meta, data), pins: w.pins });
     const blob = await new Promise(res => R.canvas.toBlob(res, "image/webp", 0.82));
     if (!blob) throw new Error("This browser couldn't make the map image.");
     try { await FP().createDirectory("data", IMAGE_DIR); } catch (e) { /* already there */ }
@@ -340,7 +353,7 @@ export async function renderSheet(scene, { force = false } = {}) {
     map = { fingerprint: R.fingerprint, bytes: blob.size, rev, slot };
   }
   const pins = await syncPins(scene, w.pins.filter(p => inFrame(st.frame, p)));
-  await scene.setFlag(ID, "state", { ...st, renderKey: key, rev: map.rev ?? st.rev, slot: map.slot ?? st.slot, fingerprint: map.fingerprint, slice: slice.data, sliceSea: slice.sea ?? null, sliceMass: slice.mass ?? null, sliceBox: { x0: slice.x0, y1: slice.y1, w: slice.w, h: slice.h } });
+  await scene.setFlag(ID, "state", { ...st, renderKey: key, rev: map.rev ?? st.rev, slot: map.slot ?? st.slot, fingerprint: map.fingerprint, profiles: Object.fromEntries(withProfiles(w, meta, data).filter(l => l.profile && lineCourse(l, w.seed).some(p => inFrame(st.frame, p, 3))).map(l => [l.id, l.profile])), slice: slice.data, sliceSea: slice.sea ?? null, sliceMass: slice.mass ?? null, sliceBox: { x0: slice.x0, y1: slice.y1, w: slice.w, h: slice.h } });
   if (canvas.scene?.id === scene.id) queueLayout();
   return { map, pins };
 }
@@ -431,7 +444,7 @@ export function exportSheet(sceneArg) {
   if (!scene) throw new Error("No sheet exists yet.");
   const st = scene.getFlag(ID, "state"), w = world();
   const meta = survey(), hexR = meta ? +(new foundry.grid.HexagonalGrid(meta.grid).sizeY / 2 / meta.pxPerMile).toFixed(4) : undefined;
-  return { ok: true, scene: scene.id, name: scene.name, frame: st.frame, hexes: st.hexes, hexR, slice: { ...st.sliceBox, data: st.slice, ...(st.sliceSea && st.sliceMass ? { sea: st.sliceSea, mass: st.sliceMass } : {}) }, seed: w.seed, paint: w.paint, lines: w.lines, pins: w.pins, rev: st.rev, fingerprint: st.fingerprint };
+  return { ok: true, scene: scene.id, name: scene.name, frame: st.frame, hexes: st.hexes, hexR, slice: { ...st.sliceBox, data: st.slice, ...(st.sliceSea && st.sliceMass ? { sea: st.sliceSea, mass: st.sliceMass } : {}) }, seed: w.seed, paint: w.paint, lines: (w.lines ?? []).map(l => st.profiles?.[l.id] ? { ...l, profile: st.profiles[l.id] } : l), pins: w.pins, rev: st.rev, fingerprint: st.fingerprint };
 }
 
 /* ---------- picking hexes on the World Map ---------- */
@@ -479,7 +492,7 @@ const GROUND_NAMES = { 0: "fields", 1: "open rough ground", 2: "woods", 3: "old 
    Ground is grouped as woods / snow / crag / water / open. On a sheet a spot counts as woods if a tree's crown is drawn over it
    (crowns stand up to ~.3 mi north of their ground). Candidate centres within ~half a mile are scored on how closely the map's
    ground mix matches, plus a little for distance; if the mix can't fit in the chosen size, bigger maps are tried. */
-const GROUP = t => t === TERRAIN.woods || t === TERRAIN.old ? "woods" : t === TERRAIN.snow ? "snow" : t === TERRAIN.crag || t === TERRAIN.bad ? "crag" : t === TERRAIN.water ? "water" : "open";
+const GROUP = t => t === TUNDRA ? "open" : t === TERRAIN.woods || t === TERRAIN.old ? "woods" : t === TERRAIN.snow ? "snow" : t === TERRAIN.crag || t === TERRAIN.bad ? "crag" : t === TERRAIN.water ? "water" : "open";
 /* the sheet picture's mix around a world point: tree green, snow white, crag grey, water blue, open tan (ink and shadow skipped) */
 const sheetImgs = new Map();
 async function sheetImage(scene) {
@@ -528,7 +541,7 @@ async function groundAt(scene, w, cols = 40, rows = 40) {
     /* on a sheet the map grows trees wherever the picture shows crowns, so candidates count those as woods too */
     const P = await sheetPatch(scene, w, .6).catch(() => null), picWoods = (x, y) => { if (!P) return false; const i = Math.floor((x - P.x0) * PPM), j = Math.floor((P.y1 - y) * PPM);
       if (i < 0 || j < 0 || i >= P.N || j >= P.N) return false; const k = (j * P.N + i) * 4; return pixClass(P.d[k], P.d[k + 1], P.d[k + 2]) === "woods"; };
-    const tAt = (x, y) => plan.terrainAt(x, y), grp = (x, y) => picWoods(x, y) ? "woods" : GROUP(tAt(x, y));
+    const tAt = (x, y) => plan.shownAt(x, y, true), grp = (x, y) => picWoods(x, y) ? "woods" : GROUP(tAt(x, y));
     const mixOf = (fn, cx, cy, half, n) => { const m = {}; for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) { const g = fn(cx + (a / (n - 1) - .5) * 2 * half, cy + (b / (n - 1) - .5) * 2 * half); m[g] = (m[g] ?? 0) + 1 / (n * n); } return m; };
     /* what you see: on a sheet, the picture itself around the cursor (~700 ft across); elsewhere, the land */
     const target = (scene.getFlag(ID, "state")?.frame && await sheetMix(scene, w, .065)) || mixOf(grp, w.x, w.y, .04, 7);
@@ -755,7 +768,7 @@ for (const hook of ["canvasReady", "canvasPan", "drawNote", "refreshNote", "crea
 const ENC_FOLDER = "Encounter Maps", ENC_PX = 100, ENC_MAX = 120, CANOPY_ELEV = 20, READ_SCHEMA = 1;
 /* Raised when the generator lays the same spot out differently. A map keeps the number it was drawn by: one with a lower number still shows
    the old picture, walls and terrain, so readEncounterMap marks it `stale` and Extend says that the whole map is drawn afresh. */
-const GENERATOR = 2;
+const GENERATOR = 3;
 const encFolder = async () => game.folders.find(f => f.type === "Scene" && f.name === ENC_FOLDER) ?? Folder.create({ name: ENC_FOLDER, type: "Scene" });
 async function uploadCanvas(cv, name) {
   const blob = await new Promise(res => cv.toBlob(res, "image/webp", 0.86));
@@ -768,7 +781,7 @@ async function uploadCanvas(cv, name) {
 /** The world data an encounter map is planned from: the survey around the point, the seed, paint and lines. */
 async function encounterInput(cx, cy, cols, rows) {
   const w = world(), { meta, data } = await loadSurvey(), m = Math.max(cols, rows) * SQ_FT / FT_PER_MI / 2 + 1.5;
-  return { seed: w.seed, slice: surveySlice(data, meta, { x0: cx - m, x1: cx + m, y0: cy - m, y1: cy + m }), paint: w.paint, lines: w.lines, pins: w.pins };
+  return { seed: w.seed, slice: surveySlice(data, meta, { x0: cx - m, x1: cx + m, y0: cy - m, y1: cy + m }), paint: w.paint, lines: withProfiles(w, meta, data), pins: w.pins };
 }
 /* ---------- the calendar: where in the year and the day we are ----------
    Simple Calendar (Reborn) when it is running, so the world's own months and seasons count; the coldest day is the middle of

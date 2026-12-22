@@ -139,6 +139,8 @@ export function makeSliceReader(slice) {
     cells,
     /** Whether the slice carries the sea and mountain distances (survey version 2). Without them heights fall back to a flat guess. */
     hasHeights: !!(sea && mass),
+    /** Whether a world point lies on the slice (with the half mile the ground's own wander needs). */
+    inside(p) { return p.x > slice.x0 + .8 && p.x < slice.x0 + slice.w - .8 && p.y < slice.y1 - .8 && p.y > slice.y1 - slice.h + .8; },
     /** Miles to the ocean, interpolated. Falls back to 60 miles on an old survey. */
     seaAt(x, y) { return sea ? bil(sea, x, y) : 60; },
     /** Miles into a mountain mass, interpolated. Falls back to 3 on an old survey. */

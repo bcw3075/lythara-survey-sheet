@@ -1,4 +1,4 @@
-import { CELL, hash, fbm, snowlineAt } from "./land.mjs";
+import { CELL, hash, fbm, snowlineAt, MILES_PER_DEGREE } from "./land.mjs";
 
 /* ---------- storybook trees: same code in the module and the Survey Sheet ----------
    Tree types are a best guess from real temperate woods: terrain, ground height, wetness,
@@ -25,8 +25,9 @@ export function makeStory(land) {
   const isEdge = (x, y, n = .42) => forest(tAt(x + n, y)) || forest(tAt(x - n, y)) || forest(tAt(x, y + n)) || forest(tAt(x, y - n));
   const openNear = (x, y, n = .8) => open(tAt(x + n, y)) || open(tAt(x - n, y)) || open(tAt(x, y + n)) || open(tAt(x, y - n));
   /* altitude: woods turn from broadleaf to mixed to conifer as the ground climbs into the mountains (HEIGHTS.mtnMin is 2,000 ft;
-     snow-capped crags here stand near 3,400 ft). 0 at 1,800 ft, 1 at 2,600 ft, at the origin's latitude; the bands fall going north with the snowline. */
-  const montane = (x, y) => { const k = snowlineAt(y) / 7000; return (elevAt(x, y) - 1800 * k) / (800 * Math.max(.3, k)); };
+     snow-capped crags here stand near 3,400 ft). 0 at 1,800 ft, 1 at 2,600 ft, at the origin's latitude; the bands fall 330 ft
+     for each degree north (measured in eastern North America), so about five degrees north even low ground is mixed forest. */
+  const montane = (x, y) => (elevAt(x, y) - 1800 + 330 * y / MILES_PER_DEGREE) / 800;
   function speciesAt(x, y, t) {
     const base = speciesLow(x, y, t); if (!base) return base;
     const z = montane(x, y); if (z <= 0) return base;
@@ -165,8 +166,8 @@ export function makeStory(land) {
       const mtn = t => t === 8 || t === 9;
       /* peaks stand where the ground is high: big ones near crests, small ones on the flanks, none in the valleys */
       const crest = (x, y, d) => { const e = elevAt(x, y); return e >= elevAt(x + d, y) && e >= elevAt(x - d, y) && e >= elevAt(x, y + d) && e >= elevAt(x, y - d); };
-      grid(sp * 2.2, 80, (wx, wy, t, px, py, r3, r4) => { const e = elevAt(wx, wy); if (mtn(t) && r3 < .5 && riseAt(wx, wy) > 2500 && riseAt(wx, wy) < 4500) peak(c, px, py, K, r3 * 2, r4, t === 9 || e > 7000, .5); });
-      grid(sp * 3.2, 60, (wx, wy, t, px, py, r3, r4) => { const e = elevAt(wx, wy); if (mtn(t) && riseAt(wx, wy) > 4000 && crest(wx, wy, .3)) peak(c, px, py, K, r3, r4, t === 9 || e > 7000); });
+      grid(sp * 2.2, 80, (wx, wy, t, px, py, r3, r4) => { const e = elevAt(wx, wy); if (mtn(t) && r3 < .5 && riseAt(wx, wy) > 2500 && riseAt(wx, wy) < 4500) peak(c, px, py, K, r3 * 2, r4, e > snowlineAt(wy), .5); });
+      grid(sp * 3.2, 60, (wx, wy, t, px, py, r3, r4) => { const e = elevAt(wx, wy); if (mtn(t) && riseAt(wx, wy) > 4000 && crest(wx, wy, .3)) peak(c, px, py, K, r3, r4, e > snowlineAt(wy)); });
     }
     grid(sp, 0, (wx, wy, t, px, py, r3) => { const s = speciesAt(wx, wy, t); if (s) TREE[s.kind](c, px, py, K * (.86 + r3 * .32), s.col); });
   }

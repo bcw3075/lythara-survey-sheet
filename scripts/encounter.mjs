@@ -2,7 +2,7 @@
    Everything is placed on fixed world lattices (feet from the world origin), so the same spot always gives the same map,
    and a map that grows keeps everything already on it. Coordinates: world miles (x east, y north) as everywhere else;
    inside this file, local feet from the map's top-left corner (u east, v south). */
-import { CELL, T, buildLand, hash, fbm, meander, snowlineAt } from "./land.mjs";
+import { CELL, T, TUNDRA, bareGround, snowEdge, buildLand, hash, fbm, meander, snowlineAt } from "./land.mjs";
 import { makeStory } from "./story.mjs";
 import { makeSliceReader } from "./survey.mjs";
 
@@ -28,16 +28,24 @@ const PAL = { oak: ["#616531", "#717436", "#535a2d", "#6a6e33"], old: ["#3c4324"
 /* Tuning sliders, each -1..1 with 0 meaning "the land as it is": trees (cover), brush (undergrowth), rocks, water (width),
    relief (how hilly the ground is), decay (dead trees, grey grass, more deadfall). Same spot and same sliders, same map. */
 /* Season at a spot. f = fraction of the year since the coldest day (0..1, from the calendar). How warm a spot is comes from
-   how far it sits below the permanent snowline, which already folds in latitude and height. T is a rough "warmth" now:
-   below ~.1 snow lies; leaves come out between .35 and .65 while warming and colour then fall between .78 and .5 while
-   cooling. The origin's lowland (w ≈ .94) gets light snow in deep winter and leaves out in late spring. */
+   how far it sits below the permanent snowline, which already folds in latitude and height. T is a rough "warmth" now: below ~.1 snow
+   lies, and from the snowline up it lies all year. Leaves go by the date, moved by height and latitude (leafAt, autAt): going by
+   warmth alone turned high woods to autumn the day after midsummer. */
 export function seasonState(f, elev, y) {
   const w = Math.max(-.5, Math.min(1.3, (snowlineAt(y) - elev) / 7000)), a = 2 * Math.PI * f;
   const T = w - .55 * Math.cos(a) - .35, rising = Math.sin(a) > 0;
-  return { f, w, T, rising, leaf: leafAt(T, rising), autumn: autAt(T, rising), snow: sm(.15, -.05, T), fresh: rising ? sm(.4, .7, T) * (1 - sm(.85, 1.05, T)) : 0, dormant: sm(.55, .3, T) };
+  return { f, w, T, rising, leaf: leafAt({ f, w }), autumn: autAt({ f, w }), snow: Math.max(sm(.15, -.05, T), sm(0, -.05, w)), fresh: springAt(f, w, .035) * (1 - springAt(f, w, -.1)), dormant: Math.min(sm(.55, .3, T), 1 - leafAt({ f, w })) };   /* high grass is green while the leaves are out, however cool it is */
 }
-/* leaves come out between warmth .35 and .65 while warming; while cooling they colour from 1.05 down to .75 and fall between .6 and .4 */
-const leafAt = (T, rising) => rising ? sm(.35, .65, T) : sm(.4, .6, T), autAt = (T, rising) => rising ? 0 : sm(1.05, .75, T);
+/* Leaves by the date, as fractions of the year from the coldest day (about 20 January). `lift` is how many feet higher than the origin's
+   lowland a spot would have to stand to be as cold as it is, so latitude counts too.
+   Spring: buds open about 27 April and leaves are full about 11 May at the origin, .82 days later for each 100 ft (Vermont's sugar maples:
+   5 and 19 May at 1,400 ft; 2.7 days for each 100 m, Richardson and others 2006). Autumn: colour turns from about 22 September and is
+   full by 16 October, and leaves fall from about 17 October to 8 November, .6 days earlier for each 100 ft. No measured rate for autumn
+   was found: that one, and its dates, are an estimate. j moves one tree ahead of its neighbours or behind them, up to about 5 days. */
+const lift = w => Math.max(-3000, Math.min(6000, (.94 - w) * 7000)), DAY = 1 / 365;
+const springAt = (f, w, early = 0) => { const a = (97 + lift(w) * .0082) * DAY - early; return sm(a, a + 14 * DAY, f); };
+const leafAt = ({ f, w }, j = 0) => { const a = (270 - lift(w) * .006) * DAY + j * .17; return springAt(f, w, j * .17) * (1 - sm(a, a + 22 * DAY, f)); };
+const autAt = ({ f, w }, j = 0) => { const a = (245 - lift(w) * .006) * DAY + j * .17; return sm(a, a + 24 * DAY, f) * (1 - sm(.85, .98, f)); };   /* the litter's colour is gone by the coldest day */
 export const SUMMER = { f: .5, w: 1, T: 1.2, rising: false, leaf: 1, autumn: 0, snow: 0, fresh: 0, dormant: 0 };
 const EVERGREEN = new Set(["pine", "hemlock"]), OPEN_FEATS = ["clearing", "camp", "stones", "ruins", "cave", "outcrop", "lake", "pond"], BUILT = ["camp", "stones", "ruins", "cave", "outcrop", "fallen"];
 /* ---------- placed features, from plain-language notes ----------
@@ -134,28 +142,38 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
   const L = (x, y) => ({ u: (x - x0) * FT_PER_MI, v: (y1 - y) * FT_PER_MI });     /* world miles -> local feet */
   const T_ = land.terrain, E = land.elev, GW = land.gw, GH = land.gh, inv = 1 / CELL;
   /* terrain as the sheet paints it (same warp, read smoothly), with a close-range ragged edge on top */
-  function terrainAt(wx, wy) {
+  let edge = 0, ground = 0;   /* set by cellAt: the snowline's wander and the ground's height there, both as paintGround reads them */
+  function cellAt(wx, wy) {
     /* same warp as the sheet's paintGround: n1 at (x,y)*5.1, n2 at (y,x)*4.3 offset, n3 at 61/mi */
     const n1 = tbl(wx * 5.1 * 25.6, wy * 5.1 * 25.6), n2 = tbl(wy * 4.3 * 25.6 + 71, wx * 4.3 * 25.6 + 13), n3 = tbl(wx * 61, wy * 61);
     let dx = (n1 - .5) * .34, dy = (n2 - .5) * .34;
+    edge = snowEdge(n1, n2, tbl(wx * 23, wy * 23));
     dx += (n3 - .5) * .05; dy += (n1 - .5) * .03 + (n3 - .5) * .03;
     const fx = wx * FT_PER_MI, fy = wy * FT_PER_MI;
     dx += ((fbm(fx / 60, fy / 60, 3, s + 301) - .5) * 70 + (fbm(fx / 16, fy / 16, 3, s + 303) - .5) * 34 + (fbm(fx / 5, fy / 5, 2, s + 305) - .5) * 8) / FT_PER_MI; dy += ((fbm(fx / 60, fy / 60, 3, s + 307) - .5) * 70 + (fbm(fx / 16, fy / 16, 3, s + 309) - .5) * 34 + (fbm(fx / 5, fy / 5, 2, s + 311) - .5) * 8) / FT_PER_MI;
-    const i = Math.floor((wx + dx) * inv) - land.i0, j = Math.floor(land.j1 - (wy + dy) * inv);
-    if (i < 0 || j < 0 || i >= GW || j >= GH) return T.rough;
-    return T_[j * GW + i];
+    const fi = (wx + dx) * inv - land.i0, fj = land.j1 - (wy + dy) * inv, i = Math.floor(fi), j = Math.floor(fj); if (i < 0 || j < 0 || i >= GW || j >= GH) return -1;
+    const k = j * GW + i, a = i < GW - 1 ? 1 : 0, b = j < GH - 1 ? GW : 0, p = fi - i, q = fj - j; ground = (E[k] * (1 - p) + E[k + a] * p) * (1 - q) + (E[k + b] * (1 - p) + E[k + b + a] * p) * q;
+    return k;
   }
+  const terrainAt = (wx, wy) => { const k = cellAt(wx, wy); return k < 0 ? T.rough : T_[k]; };
+  /* what a spot looks like in this season: the World Map's white is bare rock or tundra unless snow lies deep there now. Each spot is
+     judged by its own height, so growing the map changes nothing on it. With `sheet`, what the sheet's summer picture shows instead. Only the look: what
+     stands on it and what it costs to cross go by terrainAt, which no season changes. */
+  function shownAt(wx, wy, sheet = false) { const k = cellAt(wx, wy), t = k < 0 ? T.rough : T_[k];
+    if (t !== T.snow && t !== T.crag || land.byHand[k]) return t;
+    if (ground + edge >= snowlineAt(wy)) return T.snow;   /* snow that never melts, on rock too, just as the sheet draws it */
+    return !sheet && t === T.snow && ground >= deepFrom ? t : bareGround(t, ground - land.base[k]); }
   /* where the sheet picture shows tree crowns (0..1, smoothed), so a click on the tree line gets the tree line */
   const coverAt = !cover?.b ? () => 0 : (wx, wy) => { const fi = (wx - cover.x0) * cover.ppm - .5, fj = (cover.y1 - wy) * cover.ppm - .5, i = Math.floor(fi), j = Math.floor(fj), n = cover.n;
     const at = (a, b) => a < 0 || b < 0 || a >= n || b >= n ? 0 : +(cover.b[b * n + a] === "1"), u = fi - i, v = fj - j;
     return (at(i, j) * (1 - u) + at(i + 1, j) * u) * (1 - v) + (at(i, j + 1) * (1 - u) + at(i + 1, j + 1) * u) * v; };
   /* rough going (the Undergrowth slider beyond the woods): what slows you down on this ground, in patches. Deep drifts on snow,
      sucking mud on damp ground, loose scree on crag and stony hills. 0..1 at a world foot; the same field is drawn and costed. */
-  const GOING = t => t === T.snow ? "drift" : t === T.damp ? "mud" : t === T.crag || t === T.bad ? "scree" : t === T.hills || t === T.rough ? "stony" : null;
+  const GOING = t => t === T.snow ? "drift" : t === TUNDRA ? "scree" : t === T.damp ? "mud" : t === T.crag || t === T.bad ? "scree" : t === T.hills || t === T.rough ? "stony" : null;
   const goingF = (gx, gy, t) => { const k = GOING(t); if (!k) return 0;
     const th = (k === "stony" ? .8 : .66) - tune.brush * .24, n = tbl(gx * .62 + 71, gy * .62 + 19) * .8 + tbl(gx * 2.3 + 5, gy * 2.3 + 44) * .2;   /* tbl features are ~23 units across: patches ~35 ft */
     return sm(th, th + .1, n); };
-  const goingAt = (u, v) => { const w = W(u, v), t = terrainAt(w.x, w.y); return { kind: GOING(t), g: goingF(w.x * FT_PER_MI, w.y * FT_PER_MI, t) }; };
+  const goingAt = (u, v) => { const w = W(u, v), t = shownAt(w.x, w.y); return { kind: GOING(t), g: goingF(w.x * FT_PER_MI, w.y * FT_PER_MI, t) }; };
   /* height in feet: the land model, plus small hummocks */
   const relief = tune.relief >= 0 ? 1 + tune.relief * 4 : 1 + tune.relief * .9;   /* x5 at the top, flattened to a tenth at the bottom */
   /* bicubic (Catmull-Rom) through the land's height grid: bilinear has a crease at every cell edge, which the slope shading
@@ -165,7 +183,9 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
   const baseElev = (wx, wy) => { const fi = wx * inv - land.i0 - .5, fj = land.j1 - wy * inv - .5, i = Math.floor(fi), j = Math.floor(fj); if (i < 0 || j < 0 || i >= GW - 1 || j >= GH - 1) return 0;
     const u = fi - i, v = fj - j, row = jj => cr(Eat(i - 1, jj), Eat(i, jj), Eat(i + 1, jj), Eat(i + 2, jj), u);
     return cr(row(j - 1), row(j), row(j + 1), row(j + 2), v); };
-  const e0 = baseElev(cx, cy), season = Number.isFinite(yearFrac) ? seasonState(((yearFrac % 1) + 1) % 1, e0, cy) : SUMMER;
+  const e0 = baseElev(cx, cy), summer = seasonState(.5, e0, cy), season = Number.isFinite(yearFrac) ? seasonState(((yearFrac % 1) + 1) % 1, e0, cy) : { ...SUMMER, w: summer.w, snow: summer.snow };
+  /* the height from which snow lies deep on this date */
+  const deepFrom = (() => { const f = Number.isFinite(yearFrac) ? season.f : .5; let a = -2000, b = 20000; if (seasonState(f, b, cy).snow <= .85) return Infinity; for (let k = 0; k < 24; k++) { const m = (a + b) / 2; if (seasonState(f, m, cy).snow > .85) b = m; else a = m; } return b; })();
   const elevAt = (wx, wy) => { const fx = wx * FT_PER_MI, fy = wy * FT_PER_MI;
     /* rises, hollows and a ridged spine (feet), only when relief is turned up: knolls ~120 ft across, up to ~25 ft high */
     const n1 = fbm(fx / 120, fy / 120, 3, s + 351), n2 = fbm(fx / 40, fy / 40, 2, s + 353), ridge = 1 - Math.abs(fbm(fx / 200, fy / 200, 2, s + 355) * 2 - 1);
@@ -317,8 +337,8 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
     const [rMin, rMax, tr] = SPECIES[sp.kind] ?? SPECIES.pine, R = (rMin + (rMax - rMin) * r4) * (cold ? .85 : .95) * (1 + lush * .22);
     if (!clearOf(u, v, Math.max(2, tr * 2)) || inF(OPEN_FEATS, u, v, 1.1 + R / 22)) return;
     const dz0 = tune.decay ?? 0, dead = hash(gx, gy, s + 517) < (dz0 >= 0 ? .02 + dz0 * .7 : .02 * (1 + dz0)) || inF(["dead"], u, v) && hash(gx, gy, s + 523) < .85;
-    const j = (hash(gx, gy, s + 519) - .5) * .16, Tt = season.T + j, ever = EVERGREEN.has(sp.kind);
-    feats.trees.push({ u, v, R, trunk: tr * (.8 + r4 * .5), kind: sp.kind, col: sp.col, seed: r3 * 997 + r4, dead, leaf: ever ? 1 : leafAt(Tt, season.rising), aut: ever ? 0 : autAt(Tt, season.rising), hue: (hash(gx, gy, s + 521) * 4) | 0, edge: true });
+    const j = (hash(gx, gy, s + 519) - .5) * .16, ever = EVERGREEN.has(sp.kind);
+    feats.trees.push({ u, v, R, trunk: tr * (.8 + r4 * .5), kind: sp.kind, col: sp.col, seed: r3 * 997 + r4, dead, leaf: ever ? 1 : leafAt(season, j), aut: ever ? 0 : autAt(season, j), hue: (hash(gx, gy, s + 521) * 4) | 0, edge: true });
   }
   /* trees: one chance per 18-ft square of the world */
   lattice(18, 501, (wx, wy, u, v, r3, r4, gx, gy) => {
@@ -339,8 +359,8 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
     const dz0 = tune.decay ?? 0, snag = forest(t) ? (t === T.old ? .035 : .015) : 0;   /* the land as it is keeps a few natural snags; healthy clears them */
     const dead = hash(gx, gy, s + 517) < (dz0 >= 0 ? snag + dz0 * .7 : snag * (1 + dz0)) || inF(["dead"], u, v) && hash(gx, gy, s + 523) < .85;   /* decay kills trees outright */
     /* each tree keeps its own timing, a little ahead or behind its neighbours */
-    const j = (hash(gx, gy, s + 519) - .5) * .16, Tt = season.T + j, ever = EVERGREEN.has(sp.kind);
-    const leaf = ever ? 1 : leafAt(Tt, season.rising), aut = ever ? 0 : autAt(Tt, season.rising), hue = (hash(gx, gy, s + 521) * 4) | 0;
+    const j = (hash(gx, gy, s + 519) - .5) * .16, ever = EVERGREEN.has(sp.kind);
+    const leaf = ever ? 1 : leafAt(season, j), aut = ever ? 0 : autAt(season, j), hue = (hash(gx, gy, s + 521) * 4) | 0;
     feats.trees.push({ u, v, R, trunk: tr * (.8 + r4 * .5), kind: sp.kind, col: sp.col, seed: r3 * 997 + r4, dead, leaf, aut, hue, stray, r4, j, gx, gy });
   });
   /* one area, one kind of wood: a tree the sliders added where the land names none is the same kind as the nearest real tree
@@ -357,35 +377,41 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
         const q = natural(t.gx + a, t.gy + b); if (!q) continue; const d = ((q.wx - tx) * FT_PER_MI) ** 2 + ((q.wy - ty) * FT_PER_MI) ** 2; if (d < bd) { bd = d; best = q; } }
       if (best && best.kind !== t.kind) { const [a0, a1] = SPECIES[t.kind] ?? SPECIES.oak, [b0, b1, btr] = SPECIES[best.kind] ?? SPECIES.oak, k = t.R / ((a0 + (a1 - a0) * t.r4) || 1);
         t.R = (b0 + (b1 - b0) * t.r4) * k; t.trunk = btr * (.8 + t.r4 * .5); t.kind = best.kind; t.col = best.col;
-        const ever = EVERGREEN.has(t.kind), Tt = season.T + t.j; t.leaf = ever ? 1 : leafAt(Tt, season.rising); t.aut = ever ? 0 : autAt(Tt, season.rising); } } }
+        const ever = EVERGREEN.has(t.kind); t.leaf = ever ? 1 : leafAt(season, t.j); t.aut = ever ? 0 : autAt(season, t.j); } } }
   /* undergrowth: patches where a slow noise runs high; denser on damp ground and at forest edges */
   lattice(6, 611, (wx, wy, u, v, r3) => {
     const t = terrainAt(wx, wy), fx = wx * FT_PER_MI, fy = wy * FT_PER_MI, n = fbm(fx / 34, fy / 34, 3, s + 613);
     const th0 = t === T.damp ? .5 : t === T.woods ? .58 : t === T.old ? .64 : t === T.rough ? .66 : t === T.hills ? .7 : t === T.fields ? .78 : 1;
     const th = th0 >= 1 ? 1 : th0 - tune.brush * .2 - Math.max(0, -(tune.decay ?? 0)) * .14;   /* lush: more undergrowth */
     if (n < th || r3 > .8 || !clearOf(u, v, 2) || inF(OPEN_FEATS, u, v, .95)) return;
-    const Tb = season.T + .05 + (r3 - .4) * .12;   /* shrubs leaf out a little before the trees */
-    feats.brush.push({ u, v, r: 2.2 + r3 * 2.4, t, leaf: leafAt(Tb, season.rising), aut: autAt(Tb, season.rising), hue: (r3 * 10 % 4) | 0 });
+    const jb = .05 + (r3 - .4) * .12;   /* shrubs leaf out a little before the trees, and keep their leaves a little longer */
+    feats.brush.push({ u, v, r: 2.2 + r3 * 2.4, t, leaf: leafAt(season, jb), aut: autAt(season, jb), hue: (r3 * 10 % 4) | 0 });
   });
   /* deadfall in the woods */
   lattice(55, 701, (wx, wy, u, v, r3, r4) => {
-    const t = terrainAt(wx, wy), dz = inF(["dead"], u, v); if (!((forest(t) || dz) && r3 < (t === T.old ? .3 : .16) * ((tune.decay ?? 0) >= 0 ? 1 + tune.decay * 2 : 1 + tune.decay * .85) * (dz ? 3 : 1)) || !clearOf(u, v, 8) || inF(OPEN_FEATS, u, v, 1.1)) return;
-    feats.logs.push({ u, v, len: 12 + r4 * 16, ang: r3 * 37 % Math.PI, w: 1.4 + r4 * 1.4 });
+    const t = terrainAt(wx, wy), dz = inF(["dead"], u, v); if (!((forest(t) || dz) && r3 < (t === T.old ? .3 : .16) * ((tune.decay ?? 0) >= 0 ? 1 + tune.decay * 2 : 1 + tune.decay * .85) * (dz ? 3 : 1))) return;
+    /* a log lies clear of water, road, trunks and placed features along its whole length; if the way it fell is taken, it is turned */
+    const len = 12 + r4 * 16, w = 1.4 + r4 * 1.4, a0 = r3 * 37 % Math.PI;
+    for (let k = 0; k < 4; k++) { const ang = (a0 + k * Math.PI / 4) % Math.PI, ca = Math.cos(ang), sa = Math.sin(ang);
+      const dry = [-1, -.5, 0, .5, 1].every(q => { const a = u + ca * len / 2 * q, b = v + sa * len / 2 * q; return waterAt(a, b) < -.3 && roadAt(a, b) > 7 && !inF(OPEN_FEATS, a, b, 1.1); });
+      const hit = (q, r) => { const du = q.u - u, dv = q.v - v; return Math.abs(du * ca + dv * sa) < len / 2 + r && Math.abs(-du * sa + dv * ca) < w / 2 + r; };
+      if (dry && !feats.trees.some(t => hit(t, t.trunk)) && !(feats.stumps ?? []).some(q => hit(q, q.r))) { feats.logs.push({ u, v, len, ang, w }); break; } }
   });
+  const onLog = (u, v, r) => feats.logs.some(q => { const ca = Math.cos(q.ang), sa = Math.sin(q.ang), du = u - q.u, dv = v - q.v; return Math.abs(du * ca + dv * sa) < q.len / 2 + r && Math.abs(-du * sa + dv * ca) < q.w / 2 + r; });
   /* stones and boulders on rough and hill ground, and a few on the creek bed */
   lattice(26, 801, (wx, wy, u, v, r3, r4) => {
     const t = terrainAt(wx, wy), wa = waterAt(u, v);
     const p = t === T.hills ? .2 : t === T.rough ? .08 : t === T.crag ? .5 : t === T.snow ? .14 : t === T.bad ? .3 : forest(t) ? .04 : wa > -.6 && wa < .2 ? .25 : 0;
     if (r3 >= nudge(p, tune.rocks, t === T.fields || forest(t) ? .03 : .12) || roadAt(u, v) < 8 || inF(["camp", "clearing"], u, v)) return;
-    feats.rocks.push({ u, v, r: (t === T.crag || t === T.hills || t === T.snow ? 2 : 1) + r4 * (t === T.snow ? 4 : 3), seed: r4, t });
+    const r = (t === T.crag || t === T.hills || t === T.snow ? 2 : 1) + r4 * (t === T.snow ? 4 : 3); if (!onLog(u, v, r)) feats.rocks.push({ u, v, r, seed: r4, t });
   });
   /* boulder fields: a closer lattice inside the feature */
   /* Rocks turned up: boulder fields, clustered where a slow noise runs high (stony ground first, a few in the woods, none in the fields or water) */
   if (tune.rocks > 0) lattice(9, 861, (wx, wy, u, v, r3, r4) => { const t = terrainAt(wx, wy); if (t === T.fields || t === T.water || t === T.damp) return;
     const n = tbl(wx * FT_PER_MI * .45 + 21, wy * FT_PER_MI * .45 + 63), th = (forest(t) ? .74 : .66) - tune.rocks * .2;
     if (n < th || r3 > .25 + (n - th) * 2 || waterAt(u, v) > -.25 || roadAt(u, v) < 8 || inF(["camp", "clearing", ...OPEN_FEATS], u, v)) return;
-    feats.rocks.push({ u, v, r: 1.4 + r4 * (2.4 + tune.rocks * 2.2), seed: r4, t, big: true }); });
-  lattice(9, 851, (wx, wy, u, v, r3, r4) => { if (!inF(["boulders"], u, v) || r3 > .42 || waterAt(u, v) > -.2) return; feats.rocks.push({ u, v, r: 1.5 + r4 * 3.5, seed: r4, t: terrainAt(wx, wy), big: true }); });
+    const r = 1.4 + r4 * (2.4 + tune.rocks * 2.2); if (!onLog(u, v, r)) feats.rocks.push({ u, v, r, seed: r4, t, big: true }); });
+  lattice(9, 851, (wx, wy, u, v, r3, r4) => { if (!inF(["boulders"], u, v) || r3 > .42 || waterAt(u, v) > -.2 || onLog(u, v, 1.5 + r4 * 3.5)) return; feats.rocks.push({ u, v, r: 1.5 + r4 * 3.5, seed: r4, t: terrainAt(wx, wy), big: true }); });
   /* the built and shaped features, each from its own seeded generator */
   feats.outcrops = []; feats.stones = []; feats.ruins = []; feats.camps = []; feats.fallen = []; feats.caves = [];
   for (const f of FT) {
@@ -402,9 +428,9 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
     if (f.kind === "fallen") { const a = f.ang ?? r_() * Math.PI, len = 48 + r_() * 22 * (f.size ?? 1); feats.fallen.push({ u: f.u, v: f.v, len, w: 4 + r_() * 1.5, ang: a, seed: r_() }); }
     if (f.kind === "cave") feats.caves.push({ u: f.u, v: f.v, r: f.r, face: f.ang ?? toC, seed: r_() });
   }
-  /* no tree or stump stands in a fallen giant */
+  /* no tree, stump or log lies in a fallen giant */
   for (const g of feats.fallen) { const ca = Math.cos(g.ang), sa = Math.sin(g.ang), hit = (q, r) => { const du = q.u - g.u, dv = q.v - g.v; return Math.abs(du * ca + dv * sa) < g.len / 2 + r && Math.abs(-du * sa + dv * ca) < g.w / 2 + r; };
-    feats.trees = feats.trees.filter(t => !hit(t, t.trunk)); if (feats.stumps) feats.stumps = feats.stumps.filter(q => !hit(q, q.r)); }
+    feats.trees = feats.trees.filter(t => !hit(t, t.trunk)); if (feats.stumps) feats.stumps = feats.stumps.filter(q => !hit(q, q.r)); feats.logs = feats.logs.filter(q => !hit(q, q.len / 2)); }
   /* ground detail: grass tufts, flowers, leaf litter, ferns, on a 3-ft lattice */
   feats.tufts = [];
   lattice(3, 901, (wx, wy, u, v, r3, r4) => {
@@ -414,7 +440,7 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
     const kind = forest(t) ? (r3 < (t === T.old ? .16 : .1) + lu * .2 ? "fern" : r3 < .38 + lu * .1 ? "leaf" : null) : (t === T.fields || t === T.rough || t === T.hills || t === T.damp) ? (r3 < .34 ? "tuft" : r3 < (t === T.fields ? .37 : .355) + lu * .06 ? "flower" : r4 < lu * .08 ? "fern" : null) : null;
     if (kind) feats.tufts.push({ u, v, kind, r: r4, t });
   });
-  return { cols, rows, Wft, Hft, x0, y1, cx, cy, tune, season, placed: FT, inF, land, terrainAt, coverAt, goingF, goingAt, GOING, elevAt, waterAt, stillAt, roadAt, W, L, lines, feats };
+  return { cols, rows, Wft, Hft, x0, y1, cx, cy, tune, season, placed: FT, inF, land, terrainAt, shownAt, coverAt, goingF, goingAt, GOING, elevAt, waterAt, stillAt, roadAt, W, L, lines, feats };
 }
 
 /* trunk thickness in feet of radius: under THIN no wall; from THIN a wall that gives limited sight; from THICK a wall that blocks sight */
@@ -451,7 +477,7 @@ export function readPlan(plan) {
   const { cols, rows, Wft, Hft } = plan, n = cols * rows, sq = (u, v) => [Math.floor(u / SQ_FT), Math.floor(v / SQ_FT)];
   const inMap = q => q.u >= 0 && q.v >= 0 && q.u < Wft && q.v < Hft, r2 = x => +x.toFixed(2);
   const { cost, water, brush } = squareRead(plan), terrain = new Array(n), elev = new Array(n);
-  for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) { const w = plan.W(i * SQ_FT + 2.5, j * SQ_FT + 2.5); terrain[j * cols + i] = plan.terrainAt(w.x, w.y); elev[j * cols + i] = Math.round(plan.elevAt(w.x, w.y)); }
+  for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) { const w = plan.W(i * SQ_FT + 2.5, j * SQ_FT + 2.5); const q = plan.shownAt(w.x, w.y); terrain[j * cols + i] = q === TUNDRA ? T.rough : q; elev[j * cols + i] = Math.round(plan.elevAt(w.x, w.y)); }
   /* crowns over each square, 25 samples a square. Dead trees have no crown to speak of. */
   const fine = new Uint8Array(n * 25), fw = cols * 5, fh = rows * 5;
   for (const t of plan.feats.trees) { if (t.dead) continue; const R = t.R, i0 = Math.max(0, Math.floor(t.u - R)), i1 = Math.min(fw - 1, Math.ceil(t.u + R)), j0 = Math.max(0, Math.floor(t.v - R)), j1 = Math.min(fh - 1, Math.ceil(t.v + R));
@@ -540,7 +566,8 @@ const RAMP_CONIFER = [[18, 38, 30], [26, 54, 38], [38, 72, 46], [54, 94, 56], [8
 const ramp = (R, t) => { t = Math.max(0, Math.min(.9999, t)) * (R.length - 1); const i = Math.floor(t), f = t - i; return mixc(R[i], R[i + 1], f); };
 const REAL = {
   [T.fields]: [[98, 134, 56], [128, 150, 70]], [T.rough]: [[104, 130, 58], [138, 146, 76]], [T.woods]: [[84, 82, 48], [72, 92, 46]], [T.old]: [[70, 68, 40], [60, 80, 40]],
-  [T.damp]: [[80, 98, 54], [112, 116, 70]], [T.hills]: [[136, 126, 88], [116, 120, 68]], [T.bad]: [[96, 88, 82], [80, 74, 70]], [T.crag]: [[138, 134, 126], [112, 110, 104]], [T.snow]: [[222, 228, 238], [206, 214, 228]]
+  [T.damp]: [[80, 98, 54], [112, 116, 70]], [T.hills]: [[136, 126, 88], [116, 120, 68]], [T.bad]: [[96, 88, 82], [80, 74, 70]], [T.crag]: [[138, 134, 126], [112, 110, 104]], [T.snow]: [[222, 228, 238], [206, 214, 228]],
+  [TUNDRA]: [[122, 124, 74], [138, 122, 86]]
 };
 const GRASS = ["rgba(70,100,38,.42)", "rgba(92,124,46,.4)", "rgba(126,152,64,.38)", "rgba(160,170,92,.32)", "rgba(84,112,44,.4)", "rgba(112,140,58,.38)"];
 const LITTER = ["rgba(150,104,52,.28)", "rgba(170,132,62,.24)", "rgba(122,90,48,.28)", "rgba(190,160,84,.2)", "rgba(98,80,50,.26)"];
@@ -550,7 +577,7 @@ export function drawEncounter(plan, pxSq = 100, layers = "all") {
   const ppf = pxSq / SQ_FT, w = Math.round(plan.Wft * ppf), h = Math.round(plan.Hft * ppf);
   const cv = document.createElement("canvas"); cv.width = w; cv.height = h; const c = cv.getContext("2d");
   const fw = Math.ceil(plan.Wft) + 2, fh = Math.ceil(plan.Hft) + 2, TF = new Uint8Array(fw * fh), EF = new Float32Array(fw * fh), WF = new Float32Array(fw * fh), RF = new Float32Array(fw * fh);
-  for (let j = 0; j < fh; j++) for (let i = 0; i < fw; i++) { const k = j * fw + i, p = plan.W(i, j); TF[k] = plan.terrainAt(p.x, p.y); WF[k] = plan.waterAt(i, j); RF[k] = plan.roadAt(i, j);
+  for (let j = 0; j < fh; j++) for (let i = 0; i < fw; i++) { const k = j * fw + i, p = plan.W(i, j); TF[k] = plan.shownAt(p.x, p.y); WF[k] = plan.waterAt(i, j); RF[k] = plan.roadAt(i, j);
     const fx = p.x * FT_PER_MI, fy = p.y * FT_PER_MI; EF[k] = plan.elevAt(p.x, p.y) + (fbm(fx / 30, fy / 30, 3, plan.land.s + 41) - .5) * 5 - Math.max(0, WF[k] + 1) * 2.4; }
   const bil = (A, u, v) => { const i = Math.max(0, Math.min(fw - 2, Math.floor(u))), j = Math.max(0, Math.min(fh - 2, Math.floor(v))), a = u - i, b = v - j, k = j * fw + i; return (A[k] * (1 - a) + A[k + 1] * a) * (1 - b) + (A[k + fw] * (1 - a) + A[k + fw + 1] * a) * b; };
   /* terrain at a point: the class holding the most bilinear weight among the four surrounding feet (no allocation: called per pixel) */
@@ -605,14 +632,14 @@ export function drawEncounter(plan, pxSq = 100, layers = "all") {
         const pal = REAL[t] ?? REAL[T.rough], nA = tbl(gx / 16, gy / 16), nB = tbl(gx / 5 + 11, gy / 5 + 29), n2 = tbl(gx / 2.3 + 40, gy / 2.3 + 17), n3 = tbl(gx / .7 + 9, gy / .7 + 3);
         let col = mixc(pal[0], pal[1], sm(.2, .8, nA * .45 + nB * .55));
         /* bare earth showing through grass */
-        if (t === T.fields || t === T.rough || t === T.hills) { const dd = tbl(gx / 4.5 + 3, gy / 4.5 + 7) * .6 + n2 * .4; col = mixc(col, [132, 116, 76], sm(.66, .76, dd) * .5);
+        if (t === T.fields || t === T.rough || t === TUNDRA || t === T.hills) { const dd = tbl(gx / 4.5 + 3, gy / 4.5 + 7) * .6 + n2 * .4; col = mixc(col, [132, 116, 76], sm(.66, .76, dd) * .5);
           col = mixc(col, [86, 116, 46], sm(.5, .72, tbl(gx / 2.2 + 31, gy / 2.2 + 13)) * .3); }
         /* moss on the forest floor */
         if (t === T.woods || t === T.old) col = mixc(col, [58, 78, 34], sm(.55, .7, tbl(gx / 7 + 5, gy / 7 + 2)) * .7);
         /* season: dormant straw grass in winter, fresh green in spring, leaf litter in autumn, snow lying in patches */
-        if (sea.dormant > 0 && (t === T.fields || t === T.rough || t === T.hills || t === T.damp)) col = mixc(col, mixc([156, 142, 98], [128, 118, 84], n2), sea.dormant * .75);
+        if (sea.dormant > 0 && (t === T.fields || t === T.rough || t === TUNDRA || t === T.hills || t === T.damp)) col = mixc(col, mixc([156, 142, 98], [128, 118, 84], n2), sea.dormant * .75);
         if (sea.dormant > 0 && (t === T.woods || t === T.old)) col = mixc(col, [92, 74, 50], sea.dormant * .5);
-        if (sea.fresh > 0 && (t === T.fields || t === T.rough || t === T.hills || t === T.damp)) col = mixc(col, [118, 166, 58], sea.fresh * .35);
+        if (sea.fresh > 0 && (t === T.fields || t === T.rough || t === TUNDRA || t === T.hills || t === T.damp)) col = mixc(col, [118, 166, 58], sea.fresh * .35);
         if (sea.autumn > 0 && (t === T.woods || t === T.old)) col = mixc(col, mixc([150, 96, 40], [120, 70, 30], n2), sea.autumn * .55 * sm(.35, .6, tbl(gx * 2 + 4, gy * 2 + 9)));
         if (sea.snow > 0 && t !== T.snow && t !== T.crag && t !== T.bad) { const cov = snowAt(gx, gy, t);   /* crag lays its own snow after its texture */
           if (cov > 0) { const sn = snowTex(gx, gy, mixc([222, 228, 238], [206, 214, 228], .5)); col = mixc(col, sn.col, cov); dAdd += sn.d * cov; } }
@@ -708,7 +735,7 @@ export function drawEncounter(plan, pxSq = 100, layers = "all") {
       const u0 = gx * 1.1 - ox, v0 = oy - gy * 1.1; if (u0 < -1 || v0 < -1 || u0 > plan.Wft + 1 || v0 > plan.Hft + 1) continue;
       const t = tAt(u0, v0), wa = bil(WF, u0, v0), rd = bil(RF, u0, v0); if (wa > -.3 || rd < 5) continue;
       if (sea.snow > 0 && snowAt(gx * 1.1, gy * 1.1, t) > .5) continue;   /* buried */
-      if (t === T.fields || t === T.rough || t === T.hills || t === T.damp) {
+      if (t === T.fields || t === T.rough || t === TUNDRA || t === T.hills || t === T.damp) {
         const dens = t === T.hills ? 2 : t === T.fields ? 3 : 4;
         for (let n = 0; n < dens; n++) { const r1 = hash(gx, gy, s + 1000 + n), r2 = hash(gx, gy, s + 1010 + n), r3 = hash(gx, gy, s + 1020 + n);
           const x = (u0 + r1 * 1.1) * ppf, y = (v0 + r2 * 1.1) * ppf, L = (.6 + r3 * 1.0) * ppf, an = -1.9 + (r3 - .5) * 1.1 + (r1 - .5) * .5, p = gB[(r2 * GRASS.length) | 0];
@@ -754,7 +781,7 @@ export function drawEncounter(plan, pxSq = 100, layers = "all") {
         P.moveTo(x + r, y); P.ellipse(x, y, r, r * .78, hash(gx, gy, s + 1206) * 3, 0, 6.3); H.moveTo(x - r * .25 + r * .3, y - r * .3); H.arc(x - r * .25, y - r * .3, r * .3, 0, 6.3); }
       c.fillStyle = "rgba(146,138,124,.95)"; c.fill(P1); c.fillStyle = "rgba(118,108,94,.95)"; c.fill(P2); c.fillStyle = "rgba(220,214,200,.45)"; c.fill(H); }
     /* rocks */
-    for (const r of plan.feats.rocks) realRock(c, r.u * ppf, r.v * ppf, r.r * ppf, r.seed, r.t === T.snow || sea.snow > .4);
+    for (const r of plan.feats.rocks) realRock(c, r.u * ppf, r.v * ppf, r.r * ppf, r.seed, sea.snow > .4 || tAt(r.u, r.v) === T.snow);
     /* stumps: a cut face with rings and a dark bark rim, a short shadow */
     for (const g of plan.feats.stumps ?? []) { const x = g.u * ppf, y = g.v * ppf, r = g.r * ppf;
       c.fillStyle = "rgba(30,24,16,.35)"; c.beginPath(); c.ellipse(x + r * .45, y + r * .5, r * 1.05, r * .9, .6, 0, 6.3); c.fill();
