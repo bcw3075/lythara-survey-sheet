@@ -188,14 +188,14 @@ export function buildLand({ seed = 1147, frame, slice, paint = "", lines = [], p
           o -= ss(.05, .6, dy) * ss(17, 10, Math.abs(dx)) * 1.15;
           o += ss(1.1, .15, Math.hypot(x - v.x, (y - v.y) > 0 ? (y - v.y) * 2.6 : (y - v.y) * .8)) * 1.3;
         } else o += ss(1.4, .25, Math.hypot(x - v.x, y - v.y)) * 1.3;
-        if (Math.hypot(x - v.x, y - v.y) < 9) fieldsNear = true;
+        if (Math.hypot(x - v.x, y - v.y) < 4) fieldsNear = true;
       }
       let t;
       if (cls === 5 && o > .5) t = T.hills;
       else if (fh > .5 && o <= .5) { t = fbm(x / 2.2, y / 2.2, 2, s + 71) > .45 ? T.woods : T.hills; }
       else if (o > .5) {
         t = T.rough;
-        if (fieldsNear) { const n = fbm(x / .9, y / .9, 2, s + 31); let D = 99; for (const v of villages) D = Math.min(D, Math.hypot(x - v.x, y - v.y)); if ((D < 3 + 3 * n && n > .36) || (D < 9 && n > .63)) t = T.fields; }
+        if (fieldsNear) { const n = fbm(x / .9, y / .9, 2, s + 31); let D = 99; for (const v of villages) D = Math.min(D, Math.hypot(x - v.x, y - v.y)); if (D < 1.05 + 1.5 * n) t = T.fields; }   /* one village's farmed land: about 5 square miles, nearly all within two miles of it */
       } else {
         const age = fbm(x / 2.6, y / 2.6, 3, s + 41) + .016 * Math.min(60, villages.reduce((m, v) => Math.min(m, Math.hypot(x - v.x, y - v.y)), 60)), damp = fbm(x / 1.1, y / 1.1, 2, s + 51);
         if (swell < .32 || (near[k] && damp > .5)) t = T.damp; else if (age > .67) t = T.old; else t = T.woods;
