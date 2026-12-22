@@ -13,6 +13,11 @@ export function cleanPins(list) {
     return { id: p.id, name: String(p.name ?? "Unnamed pin").slice(0, 120), kind: PIN_KINDS.includes(p.kind) ? p.kind : "site", src: String(p.src ?? "").slice(0, 60), icon: safeIcon(p.icon), known: !!p.known, home: !!p.home, x: num(p.x, 20000), y: num(p.y, 20000) };
   });
 }
+/* pins the pasted data puts somewhere else than they stand now, farthest first; a difference that is only rounding doesn't count */
+export function movedPins(now, pasted) {
+  const at = new Map(now.map(p => [p.id, p]));
+  return pasted.map(p => ({ id: p.id, name: at.get(p.id)?.name, miles: at.has(p.id) ? Math.hypot(p.x - at.get(p.id).x, p.y - at.get(p.id).y) : 0 })).filter(p => p.miles > .01).sort((a, b) => b.miles - a.miles);
+}
 export function cleanLines(list) {
   if (!Array.isArray(list) || list.length > 200) throw new Error("The line list is missing or too long.");
   return list.map(l => {

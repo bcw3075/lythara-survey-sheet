@@ -3,7 +3,7 @@ import { CELL, lineCourse, T as TERRAIN } from "./land.mjs";
 import { classifyImage, surveyToPng, surveyFromPng, surveySlice, SURVEY_FILE, SURVEY_VERSION } from "./survey.mjs";
 import { harvestScene, restoreScene, growExplored, syncExploration, exploredArea } from "./explore.mjs";
 import { planEncounter, drawEncounter, parseNotes, squareCosts, readPlan, readLand as landOfPlan, LAND_SCHEMA, TRUNK_THIN, TRUNK_THICK, trunkCover, FT_PER_MI, SQ_FT } from "./encounter.mjs";
-import { num, cleanPins, cleanLines, cleanPaint, cleanHexes, gatesOf, outside, costRects, sunTimes, darknessAt, entrySquare, partySpots } from "./rules.mjs";
+import { num, cleanPins, movedPins, cleanLines, cleanPaint, cleanHexes, gatesOf, outside, costRects, sunTimes, darknessAt, entrySquare, partySpots } from "./rules.mjs";
 
 const ID = "lythara-survey-sheet";
 const IMAGE_DIR = "assets/map-tools";
@@ -390,7 +390,8 @@ Hooks.on("updateNote", (doc, change, opts, userId) => {
 
 /* ---------- the two jobs the Survey Sheet artifact uses ---------- */
 /** Take sheet data (pins, lines, paint, seed) into the world and redraw the sheets it changes. */
-export async function applySheet(raw, sceneArg) {
+/* keep: ids of pins that stay where they stand now, whatever the data says */
+export async function applySheet(raw, sceneArg, { keep = [] } = {}) {
   if (!game.user.isGM) throw new Error("Only a GM can update the map.");
   if (!raw || typeof raw !== "object") throw new Error("That isn't Survey Sheet data.");
   const next = {};
@@ -401,6 +402,7 @@ export async function applySheet(raw, sceneArg) {
   if (!Object.keys(next).length) throw new Error("That isn't Survey Sheet data: it has no pins, lines, paint or seed.");
   return exclusive(async () => {
     await pinTurn(async () => { const w = world(), old = new Map(w.pins.map(p => [p.id, p]));
+      for (const p of next.pins ?? []) if (keep.includes(p.id) && old.has(p.id)) { p.x = old.get(p.id).x; p.y = old.get(p.id).y; }
       /* the journals first, before the data is saved and before any drawing: if something fails on the way, the same data can be applied again */
       for (const p of next.pins ?? []) { const o = old.get(p.id); if (!o || o.known === p.known && o.name === p.name) continue;
         for (const j of game.journal.filter(j => j.getFlag(ID, "pinId") === p.id && j.getFlag(ID, "managed"))) await j.update({ name: p.name, "ownership.default": p.known ? 1 : 0 }); }
@@ -409,6 +411,18 @@ export async function applySheet(raw, sceneArg) {
     for (const s of scenes) results.push({ scene: s.id, name: s.name, ...(await renderSheet(s)) });
     return { ok: true, sheets: results };
   });
+}
+/** The window's Apply to map: as applySheet, but it asks first when the data would move pins that already stand on the map (they may have
+    been dragged since it was copied). Null when the GM calls it off. */
+export async function applyPasted(raw) {
+  const moved = Array.isArray(raw?.pins) ? movedPins(world().pins, cleanPins(raw.pins)) : [];
+  if (!moved.length) return applySheet(raw);
+  const n = moved.length, one = n === 1, list = moved.slice(0, 8).map(p => `<li>${esc(p.name)}, ${p.miles < .1 ? "less than a tenth of a mile" : `${p.miles.toFixed(1)} miles`}</li>`).join("") + (n > 8 ? `<li>and ${n - 8} more</li>` : "");
+  const pick = await askOnce(() => foundry.applications.api.DialogV2.wait({ window: { title: "Move pins?" }, rejectClose: false,
+    content: `<p>This data has ${one ? "a pin" : `${n} pins`} in a different place from the map now. If you dragged ${one ? "it" : "them"} after copying the data, keep ${one ? "it" : "them"} where ${one ? "it is" : "they are"}.</p><ul>${list}</ul><p>Everything else in the data is applied either way.</p>`,
+    buttons: [{ action: "keep", label: one ? "Keep the pin where it is" : "Keep the pins where they are", icon: "fa-solid fa-thumbtack", default: true }, { action: "move", label: one ? "Move the pin" : "Move the pins", icon: "fa-solid fa-arrows-up-down-left-right" }, { action: "cancel", label: "Cancel", icon: "fa-solid fa-xmark" }] }));
+  if (pick !== "keep" && pick !== "move") return null;
+  return applySheet(raw, undefined, { keep: pick === "keep" ? moved.map(p => p.id) : [] });
 }
 /** Everything the Survey Sheet artifact needs to show and edit a sheet. */
 export function exportSheet(sceneArg) {
@@ -671,7 +685,7 @@ class SheetPanel extends foundry.applications.api.ApplicationV2 {
     on('[data-do="refresh"]', () => run(() => exclusive(async () => { const r = await renderSheet(canvas.scene, { force: true }); return `Redrawn (${Math.round((r.map.bytes || 0) / 1024)} KB).`; })));
     on('[data-do="refreshAll"]', () => run(() => exclusive(async () => { let n = 0; for (const s of sheetScenes()) { await renderSheet(s); n++; } return `Checked ${n} sheet${n === 1 ? "" : "s"}.`; })));
     on('[data-do="explore"]', () => run(() => exclusive(async () => { const r = await syncExploration(); return `Read ${r.harvested} changed area${r.harvested === 1 ? "" : "s"}; revealed on ${r.restored.filter(x => x[1]).length} scene${r.restored.filter(x => x[1]).length === 1 ? "" : "s"}.`; }), true));
-    on('[data-do="apply"]', () => run(async () => { const r = await applySheet(JSON.parse(this.element.querySelector("#lss-paste").value)); return `Updated ${r.sheets.length} sheet${r.sheets.length === 1 ? "" : "s"}.`; }));
+    on('[data-do="apply"]', () => run(async () => { const r = await applyPasted(JSON.parse(this.element.querySelector("#lss-paste").value)); return !r ? "Nothing was changed." : `Updated ${r.sheets.length} sheet${r.sheets.length === 1 ? "" : "s"}.`; }));
     on('[data-do="copy"]', () => run(async () => { const t = JSON.stringify(exportSheet(canvas.scene)); const area = this.element.querySelector("#lss-paste"); area.value = t; area.select(); await navigator.clipboard?.writeText(t); return "Copied. If pasting doesn't work, copy the text in the box."; }));
   }
 }

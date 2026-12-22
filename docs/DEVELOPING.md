@@ -26,6 +26,7 @@ The first six files are pure so they run in a plain browser: generation and draw
 
 ## Data the module stores
 - World settings: `world` (seed, origin, pins, lines, paint), `survey` (survey metadata; the survey itself is a PNG in `assets/map-tools/`), `explored` (exploration store), `heading` (party's last travel direction, unit vector), `sheetNav`.
+- **Apply to map asks before it moves a pin** (0.17.0, the GM's choice): `applyPasted` lists pins the pasted data puts elsewhere than the map has them and offers keep, move or cancel. `api.applySheet(data, scene, { keep })` asks nothing: a caller passes the ids of pins that stay.
 - Scene flags (`flags["lythara-survey-sheet"]`): `state` (sheets: frame, hexes, the survey slice with its height fields `sliceSea`/`sliceMass`, render key, fingerprint; `exportSheet` sends all three so the companion page gets real heights — a sheet saved before 0.11.3 gets them on its next refresh), `encounter` (encounter maps: centre, size, source scene, sliders, features, notes, crown mask `cover`, `generator`), `held` (an encounter map whose darkness the GM set by hand), `gate` (edge gate regions).
 - Every document the module creates carries a module flag (e.g. `enc`), so a rebuild deletes only the module's own documents, never the GM's.
 
