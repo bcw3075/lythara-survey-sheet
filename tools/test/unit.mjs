@@ -129,6 +129,8 @@ test("gates: in a row of three the middle sheet isn't jumped over; and of sheets
     for (let i = 1; i < 4; i++) { const p = fs[i - 1].frame, dx = Math.round(rnd() * 28 - 14), dy = Math.round(rnd() * 28 - 14); if (Math.max(Math.abs(dx), Math.abs(dy)) < 6) { i--; continue; } fs.push({ id: String(i), frame: box(p.x0 + dx, p.x0 + dx + 20, p.y0 + dy, p.y0 + dy + 20) }); }
     const seen = new Set(["0"]), todo = [fs[0]]; while (todo.length) for (const t of name(todo.pop(), fs)) if (!seen.has(t)) { seen.add(t); todo.push(fs[+t]); } n++; if (seen.size < 4) bad++; }
   assert.ok(bad <= n * .02, `${bad} of ${n} layouts have a sheet no gate reaches`); });
+test("where a thing stands and which way it faces, both named, in either order", () => {
+  for (const [t, fx, ang] of [["a cave in the west facing east", .2, 0], ["a cave on the west side, facing east", .2, 0], ["an east-facing cave in the west", .2, 0], ["a cave in the east facing west", .8, Math.PI]]) { const [f] = E.parseNotes(t).features; assert.ok(Math.abs(f.fx - fx) < .01 && Math.abs(Math.abs(f.ang) - ang) < 1e-6, `${t}: ${f.fx}, ${f.ang}`); } });
 test("a number counts only the thing it stands before", () => {
   const n = t => E.parseNotes(t).features.map(f => f.kind).join(" ");
   for (const [t, want] of [["a campsite for 4 people", "camp"], ["a camp of three tents", "camp"], ["a cave 3 squares wide", "cave"], ["a pond 4 squares across", "pond"], ["ruins of two towers", "ruins"], ["a pond 2 squares from the west edge", "pond"], ["two small ponds", "pond pond"], ["a couple of old ruined towers", "ruins ruins"], ["3 caves", "cave cave cave"]]) assert.equal(n(t), want, t); });

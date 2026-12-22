@@ -778,11 +778,15 @@ function calendarNow() {
 /* Darkness follows the clock until the GM sets it by hand (a storm, a cave): then the scene is marked `held` and left alone, until they set
    it back near what the clock says. */
 const clockDarkness = (scene, now = calendarNow()) => darknessAt(now.hour, sunTimes(now.yearFrac, scene.getFlag(ID, "encounter").cy));
-async function syncEncounterDarkness(scenes = game.scenes.filter(s => s.getFlag(ID, "encounter"))) {
-  const now = calendarNow();
-  for (const s of scenes) { if (s.getFlag(ID, "held")) continue;
-    const dk = clockDarkness(s, now); if (Math.abs((s.environment?.darknessLevel ?? 0) - dk) >= .02) await s.update({ "environment.darknessLevel": dk }, { [ID]: { [SYNC]: true } }); }
-}
+const darkTurn = inTurn();
+/* every map in one update, and one run at a time reading the clock as it starts: scene by scene, a world with many maps lagged seconds behind,
+   and two quick clock changes could leave the older one's darkness standing */
+const syncEncounterDarkness = scenes => darkTurn(async () => {
+  const now = calendarNow(), ups = [];
+  for (const s of scenes ?? game.scenes.filter(s => s.getFlag(ID, "encounter"))) { if (s.getFlag(ID, "held")) continue;
+    const dk = clockDarkness(s, now); if (Math.abs((s.environment?.darknessLevel ?? 0) - dk) >= .02) ups.push({ _id: s.id, "environment.darknessLevel": dk }); }
+  if (ups.length) await Scene.updateDocuments(ups, { [ID]: { [SYNC]: true } });
+});
 Hooks.on("updateScene", (scene, change, opts) => {
   const set = change.environment?.darknessLevel; if (!Number.isFinite(set) || !isActiveGM() || opts?.[ID]?.[SYNC] || !scene.getFlag(ID, "encounter")) return;
   const held = Math.abs(set - clockDarkness(scene)) > .05; if (held !== !!scene.getFlag(ID, "held")) scene.setFlag(ID, "held", held).catch(e => console.warn(`${ID} | darkness`, e));
@@ -932,7 +936,7 @@ async function extend(scene, side, squares) {
     const movement = type === "Token" ? { movement: Object.fromEntries(docs.map(x => [x.id, { constrainOptions: { ignoreWalls: true, ignoreCost: true } }])) } : {};
     await scene.updateEmbeddedDocuments(type, ups, { animate: false, ...movement, [ID]: { [SYNC]: true } });
   } };
-  const r = await drawEncounterScene(scene, { reason: "extend", grow: { state: { cx: +cx.toFixed(5), cy: +cy.toFixed(5), cols, rows }, dims, shift,
+  const r = await drawEncounterScene(scene, { reason: "extend", grow: { state: { cx: +cx.toFixed(9), cy: +cy.toFixed(9), cols, rows }, dims, shift,
     fog: { from: { width: before.sceneWidth, height: before.sceneHeight }, to: { width, height }, at: { x: side === "west" ? n * ENC_PX : 0, y: side === "north" ? n * ENC_PX : 0 } } } });
   return { side, squares: n, cols, rows, shifted: [dx, dy], ...r };
 }

@@ -64,7 +64,7 @@ const SPOTS = [[.3, .3], [.7, .7], [.7, .3], [.3, .7], [.5, .22], [.22, .5], [.7
 /* which way something faces, and which way water runs. Both are read first and taken out, so a direction is never also read as a place:
    "a cave entrance on the west side facing east" stands in the west (it used to land in the east) */
 const DIRW = "(?:north|south)(?:[- ]?(?:east|west))?|east|west";
-const FACE_RE = new RegExp(`\\b(?:facing|faces|(?:mouth|entrance)\\s+to|open(?:s|ing)?(?:\\s+(?:to(?:wards?)?|on))?)\\s+(?:the\\s+)?(${DIRW})(?:ern|wards?)?\\b|\\b(${DIRW})[- ]facing\\b`);
+const FACE_RE = new RegExp(`\\b(?:facing|faces|(?:mouth|entrance)\\s+to|open(?:s|ing)?(?:\\s+(?:to(?:wards?)?|on))?)\\s+(?:the\\s+)?(${DIRW})(?:ern|wards?)?\\b|\\b(${DIRW})[- ]facing\\b(?!\\s+(?:the\\s+)?(?:${DIRW}))`);   /* "in the west facing east" faces east */
 const TO = "(?:\\s+to\\s+(?:the\\s+)?|-to-|[ -])";
 const RUN_RE = new RegExp(`\\b(?:running|runs|flowing|flows)\\s+(?:from\\s+)?(?:the\\s+)?(${DIRW})(?:wards?)?(?:\\s*(?:to|-)\\s*(?:the\\s+)?(?:${DIRW}))?\\b|\\b(?:from\\s+)?(?:the\\s+)?(?:(north|n)${TO}(?:south|s)|(?:south|s)${TO}(north|n)|(?:east|e)${TO}(?:west|w)|(?:west|w)${TO}(?:east|e))\\b`);
 /* a compass word as an angle on the map: 0 east, a quarter turn is south (scene y runs south) */

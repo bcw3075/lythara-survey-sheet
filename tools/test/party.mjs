@@ -42,6 +42,7 @@ await test("a pin hidden in the data is hidden from players even when a drawing 
 await test("darkness follows the clock until the GM sets it by hand, and again once they put it back", async () => { await fresh(); game.time = { worldTime: 12 * 3600 };
   const e = new Scene({ name: "Fight", flags: { [ID]: { encounter: { cx: 0, cy: 0 } } } }); e.environment = { darknessLevel: 0 }; game.scenes.push(e); const dark = () => e.environment.darknessLevel, hour = async h => { game.time.worldTime = h * 3600; fire("updateWorldTime"); await settle(); };
   await hour(23); assert.equal(dark(), .95); await hour(36); assert.equal(dark(), 0);
+  hour(47); await tick(); await hour(36); assert.equal(dark(), 0, "two clock changes at once: the later one counts");
   await e.update({ environment: { darknessLevel: .9 } }); await settle(); for (const h of [41, 42, 43, 47, 60]) { await hour(h); assert.equal(dark(), .9, `hour ${h}`); }
   await e.update({ environment: { darknessLevel: 0 } }); await settle(); await hour(71); assert.equal(dark(), .95); });
 await test("gates rebuilt twice at once: no error, no doubles", async () => { await fresh(); await M.linkSheets(); const n = A.regions.length + B.regions.length; await Promise.all([M.linkSheets(), M.linkSheets()]); assert.equal(A.regions.length + B.regions.length, n); assert.equal(n, 4); });

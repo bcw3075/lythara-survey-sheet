@@ -12,7 +12,7 @@ class Doc{constructor(type,parent,data){Object.assign(this,clone(data));this.id=
  async update(c,o={}){return this.parent.updateEmbeddedDocuments(this.type_,[{_id:this.id,...c}],o)}
  async createEmbeddedDocuments(){await tick();return[]}}
 const KEY={Token:"tokens",Note:"notes",Region:"regions"};
-export class Scene{constructor(d){this.id=rid();this.flags={};this.tokens=new Coll;this.notes=new Coll;this.regions=new Coll;this.grid={size:150,sizeX:150,sizeY:150};Object.assign(this,d);this.dimensions??={sceneRect:{x:0,y:0,width:this.width,height:this.height},sceneX:0,sceneY:0,sceneWidth:this.width,sceneHeight:this.height}}
+export class Scene{static async updateDocuments(ups,o){await tick();for(const{_id,...c}of ups)await game.scenes.get(_id).update(c,o)}constructor(d){this.id=rid();this.flags={};this.tokens=new Coll;this.notes=new Coll;this.regions=new Coll;this.grid={size:150,sizeX:150,sizeY:150};Object.assign(this,d);this.dimensions??={sceneRect:{x:0,y:0,width:this.width,height:this.height},sceneX:0,sceneY:0,sceneWidth:this.width,sceneHeight:this.height}}
  getFlag(s,k){return this.flags[s]?.[k]}
  getEmbeddedCollection(t){return this[KEY[t]]??new Coll}
  async createEmbeddedDocuments(t,arr,o={}){await tick();const out=arr.map(d=>new Doc(t,this,d));for(const x of out){x.uuid=this.id+"."+x.id;this[KEY[t]].push(x)}for(const x of out)fire("create"+t,x,o,"gm");return out}
@@ -36,3 +36,5 @@ export const ID="lythara-survey-sheet";
 export const actor=(name,type="character",members)=>{const a={id:rid(),name,type,members,testUserPermission:u=>u===player,async getTokenDocument(){return{toObject:()=>({name,actorId:a.id,width:1,height:1,x:0,y:0})}}};game.actors.push(a);return a};
 export const sheet=(name,f)=>{const s=new Scene({name,width:(f.x1-f.x0)*150,height:(f.y1-f.y0)*150,flags:{[ID]:{state:{frame:f}}}});game.scenes.push(s);return s};
 export const settle=()=>tick(650);
+
+globalThis.Scene=Scene;
