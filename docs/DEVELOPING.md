@@ -48,6 +48,13 @@ Seasons (`seasonState`) combine the calendar date with warmth from latitude and 
 ## Sheets
 Picked hexes plus a 3-mile margin, at 150 px per mile, capped near 16,000 px (WebGL's texture limit is 16,384). Trees are drawn side-on (storybook), so crowns stand north of their ground. Creeks, rivers and roads are drawn as overlays below the fog, so players see them only where explored. Bump `RENDER_VERSION` in `main.mjs` whenever the sheet image would change, or existing sheets won't redraw.
 
+**The sheet look** (0.22.0; Rhea said yes to the samples, 2026-12-22):
+- *Keep-outs* (`keep`/`blocked` in `story.mjs`): no tree or bush covers a road, a stream or a number. A number the sheet's edge would cut isn't drawn, but its place is still kept clear, because the neighbouring sheet does draw it. Everything about a plant (its place, its kind, whether a neighbour crowds it out, how its crown is turned) comes from the world's lattice, never from the canvas, so overlapping sheets show the same trees.
+- *What grows:* birch only in cells that touch open ground and in cut stands; scrub gathers in thickets (`gathers`); of two trees nearly trunk to trunk one goes (`crowded`).
+- *Relief* (`render.mjs`): lit from north-north-west; 500-ft contours two pixels wide; the lines between them drop out where they would run closer than 5 pixels.
+- *Fields* (`land.mjs`): what one village farms, 5 to 8 square miles by the seed.
+- *Lines in Foundry* (`drawHexLines`): roads and streams have a dark edge; a stream is drawn from its source and widens with the miles run (`streamRuns`), turned round when its heights say it was drawn from the mouth. The hex grid ranks last.
+
 **Gates** (`gatesOf` in `rules.mjs`): one stretch of a sheet's edge leads to one sheet, the neighbour sharing the most ground, and no point lies in two gates. Nothing is ever set down inside a gate strip (`clearOfGates`): Foundry would send it on.
 
 **The party token:** one marker on the World Map, one party token on every sheet covering the spot. The party token that moved is where the party is, and any double is deleted. Through a gate Foundry puts the token on the new sheet first and removes the old one a moment later, so `markerFollow` waits (`gateDone`) before it touches the other sheets. A marker off every sheet takes the party tokens off the sheets; the characters' own tokens stay.

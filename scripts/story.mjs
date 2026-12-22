@@ -91,20 +91,22 @@ export function makeStory(land, close = null) {
   }
   function trunk(c, px, py, w, h) { c.fillStyle = "#4a3520"; c.strokeStyle = INKT; c.lineWidth = .8 * LW; c.beginPath(); c.moveTo(px - w, py); c.lineTo(px - w * .65, py - h); c.lineTo(px + w * .65, py - h); c.lineTo(px + w, py); c.closePath(); c.fill(); c.stroke(); }
   function foot(c, px, py, W) { c.fillStyle = "rgba(20,24,10,.32)"; c.beginPath(); c.ellipse(px + W * .15, py + .6, W * .9, W * .26, 0, 0, 6.3); c.fill(); }
-  const sd = (px, py, a, b) => { const v = (px * a + py * b) % 1; return v < 0 ? v + 1 : v; };
+  /* how a crown's clumps are turned: from the tree's place in the world, so overlapping sheets draw the same crown */
+  let place = [0, 0];
+  const sd = (a, b) => { const v = (place[0] * 150 * a - place[1] * 150 * b) % 1; return v < 0 ? v + 1 : v; };
   const TREE = {
-    oak(c, px, py, k, col) { const W = 16 * k, H = 13 * k; foot(c, px, py, W); trunk(c, px, py, 3.2 * k, 13 * k); lobes(c, px, py - 19 * k, W, H, col, 6, sd(px, py, .013, .007)); },
+    oak(c, px, py, k, col) { const W = 16 * k, H = 13 * k; foot(c, px, py, W); trunk(c, px, py, 3.2 * k, 13 * k); lobes(c, px, py - 19 * k, W, H, col, 6, sd(.013, .007)); },
     oakS(c, px, py, k, col) { TREE.oak(c, px, py, k * .72, col); },
-    dark(c, px, py, k, col) { const W = 19 * k, H = 15 * k; foot(c, px, py, W); trunk(c, px, py, 4.4 * k, 14 * k); lobes(c, px, py - 22 * k, W, H, col, 7, sd(px, py, .011, .009)); },
-    beech(c, px, py, k, col) { const W = 13 * k, H = 17 * k; foot(c, px, py, W); c.fillStyle = "#8d8a78"; c.strokeStyle = INKT; c.lineWidth = .8 * LW; c.beginPath(); c.rect(px - 2.1 * k, py - 14 * k, 4.2 * k, 14 * k); c.fill(); c.stroke(); lobes(c, px, py - 25 * k, W * .92, H * .92, col, 7, sd(px, py, .017, .005)); },
+    dark(c, px, py, k, col) { const W = 19 * k, H = 15 * k; foot(c, px, py, W); trunk(c, px, py, 4.4 * k, 14 * k); lobes(c, px, py - 22 * k, W, H, col, 7, sd(.011, .009)); },
+    beech(c, px, py, k, col) { const W = 13 * k, H = 17 * k; foot(c, px, py, W); c.fillStyle = "#8d8a78"; c.strokeStyle = INKT; c.lineWidth = .8 * LW; c.beginPath(); c.rect(px - 2.1 * k, py - 14 * k, 4.2 * k, 14 * k); c.fill(); c.stroke(); lobes(c, px, py - 25 * k, W * .92, H * .92, col, 7, sd(.017, .005)); },
     beechS(c, px, py, k, col) { TREE.beech(c, px, py, k * .72, col); },
-    birch(c, px, py, k, col) { const W = 6.6 * k, H = 10 * k; foot(c, px, py, W); c.fillStyle = "#e8e4d2"; c.strokeStyle = INKT; c.lineWidth = .8 * LW; c.beginPath(); c.rect(px - 1.1 * k, py - 15 * k, 2.2 * k, 15 * k); c.fill(); c.stroke(); c.lineWidth = .7 * LW; c.beginPath(); [3, 6, 9.5, 12].forEach(a => { c.moveTo(px - k, py - a * k); c.lineTo(px + .5 * k, py - a * k); }); c.stroke(); lobes(c, px, py - 20 * k, W, H, col, 4, sd(px, py, .019, .003)); },
+    birch(c, px, py, k, col) { const W = 6.6 * k, H = 10 * k; foot(c, px, py, W); c.fillStyle = "#e8e4d2"; c.strokeStyle = INKT; c.lineWidth = .8 * LW; c.beginPath(); c.rect(px - 1.1 * k, py - 15 * k, 2.2 * k, 15 * k); c.fill(); c.stroke(); c.lineWidth = .7 * LW; c.beginPath(); [3, 6, 9.5, 12].forEach(a => { c.moveTo(px - k, py - a * k); c.lineTo(px + .5 * k, py - a * k); }); c.stroke(); lobes(c, px, py - 20 * k, W, H, col, 4, sd(.019, .003)); },
     hemlock(c, px, py, k, col) { const H = 33 * k, W = 10.5 * k; foot(c, px, py, W); trunk(c, px, py, 1.9 * k, 5 * k); c.strokeStyle = INKT; c.lineWidth = 1.1 * LW; for (let i = 0; i < 4; i++) { const top = py - H + i * H * .2, base = py - H * .52 + i * H * .16, w = W * (.5 + i * .2); c.fillStyle = i % 2 ? shadeCol(col, 10) : col; c.beginPath(); c.moveTo(px, top); c.quadraticCurveTo(px + w * .45, base - (base - top) * .25, px + w, base); c.quadraticCurveTo(px, base - H * .04, px - w, base); c.quadraticCurveTo(px - w * .45, base - (base - top) * .25, px, top); c.closePath(); c.fill(); c.stroke(); } },
     pine(c, px, py, k, col) { const W = 10 * k; foot(c, px, py, W * .8); c.fillStyle = "#6b4427"; c.strokeStyle = INKT; c.lineWidth = .8 * LW; c.beginPath(); c.moveTo(px - 1.7 * k, py); c.lineTo(px - .8 * k, py - 24 * k); c.lineTo(px + .8 * k, py - 24 * k); c.lineTo(px + 1.7 * k, py); c.closePath(); c.fill(); c.stroke();
       [[0, -13, 1, .42], [.6, -19.5, .76, .42], [-.4, -25, .5, .42]].forEach(([dx, dy, a, b]) => { c.fillStyle = col; c.strokeStyle = INKT; c.lineWidth = 1.1 * LW; c.beginPath(); c.ellipse(px + dx * k, py + dy * k, W * a, W * b, 0, 0, 6.3); c.fill(); c.stroke(); c.fillStyle = shadeCol(col, 18); c.beginPath(); c.ellipse(px + (dx - 1.2) * k, py + (dy - 1) * k, W * a * .55, W * b * .42, 0, 0, 6.3); c.fill(); }); },
     willow(c, px, py, k, col) { const W = 10.5 * k, H = 6.2 * k, cy = py - 15 * k; foot(c, px, py, W); trunk(c, px, py, 1.9 * k, 13 * k); const st = [[-1, .55], [-.72, .95], [-.42, .72], [-.14, 1.05], [.16, .78], [.45, 1], [.74, .7], [1, .5]];
       const hang = (w, sty) => { c.strokeStyle = sty; c.lineWidth = w; c.beginPath(); st.forEach(([a, l]) => { const X = px + a * W; c.moveTo(X, cy - H * .1); c.quadraticCurveTo(X + a * 1.6 * k, cy + H * .9 * l, X + a * .8 * k, cy + H * 2 * l); }); c.stroke(); };
-      hang(3.5 * k, INKT); hang(2.5 * k, shadeCol(col, -16)); lobes(c, px, cy - H * .15, W * .92, H, col, 5, sd(px, py, .021, .004)); } };
+      hang(3.5 * k, INKT); hang(2.5 * k, shadeCol(col, -16)); lobes(c, px, cy - H * .15, W * .92, H, col, 5, sd(.021, .004)); } };
   /* half width and height of each tree as drawn, to keep it off lines and numbers */
   const SIZE = { oak: [15, 32], oakS: [11, 23], dark: [18, 37], beech: [12, 42], beechS: [9, 30], birch: [7, 30], hemlock: [10, 33], pine: [10, 29], willow: [11, 22] };
   function scrub(c, px, py, k, col) { c.strokeStyle = INKT; c.lineWidth = .8 * LW; c.fillStyle = col; [[-3, 0, 2.8], [2.6, .6, 3.1], [0, -2, 3.1]].forEach(p => { c.beginPath(); c.arc(px + p[0] * k, py + p[1] * k, p[2] * k, 0, 6.3); c.fill(); c.stroke(); }); }
@@ -153,6 +155,8 @@ export function makeStory(land, close = null) {
     /* what no tree may cover: roads and streams (Foundry draws them over the picture), and every number on it. Boxes in canvas pixels, in 64-px bins */
     const bins = new Map(), keep = (x0, y0, x1, y1) => { for (let j = y0 >> 6; j <= y1 >> 6; j++) for (let i = x0 >> 6; i <= x1 >> 6; i++) { const q = i + "," + j; (bins.get(q) ?? bins.set(q, []).get(q)).push([x0, y0, x1, y1]); } };
     const blocked = (x0, y0, x1, y1) => { for (let j = y0 >> 6; j <= y1 >> 6; j++) for (let i = x0 >> 6; i <= x1 >> 6; i++) for (const b of bins.get(i + "," + j) ?? []) if (b[0] < x1 && b[2] > x0 && b[1] < y1 && b[3] > y0) return true; return false; };
+    /* a number the sheet's edge would cut isn't drawn, but plants still keep off its place, so a neighbouring sheet, which does draw it, shows the same trees. Only for a view with an `edge` (a whole sheet): a page drawing in tiles cuts numbers between two tiles and both parts show */
+    const offEdge = (x0, y0, x1, y1) => !!V.edge && (x0 < V.X(V.x0) || x1 > V.X(V.x1) || y0 < V.Y(V.y1) || y1 > V.Y(V.y0));
     for (const l of land.lines ?? []) { const P = l.course ?? []; for (let i = 1; i < P.length; i++) { const ax = V.X(P[i - 1].x), ay = V.Y(P[i - 1].y), bx = V.X(P[i].x), by = V.Y(P[i].y), n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / (6 * K))), r = 3 * K;
       if (Math.max(ax, bx) < V.X(V.x0) - 60 * K || Math.min(ax, bx) > V.X(V.x1) + 60 * K || Math.max(ay, by) < V.Y(V.y1) - 60 * K || Math.min(ay, by) > V.Y(V.y0) + 60 * K) continue;
       for (let k = 0; k < n; k++) { const x = ax + (bx - ax) * k / n, y = ay + (by - ay) * k / n; keep(x - r, y - r, x + r, y + r); } } }
@@ -175,10 +179,11 @@ export function makeStory(land, close = null) {
         const lo = Math.min(e0, e1), hi = Math.max(e0, e1), n = Math.ceil(lo / lv); if (n * lv > hi || n === 0) return;
         const f = (n * lv - e0) / (e1 - e0), lx = wx + .6 * f, ly = wy, ft = n * 500;
         const gx = elevAt(lx + .3, ly) - elevAt(lx - .3, ly), gy = elevAt(lx, ly + .3) - elevAt(lx, ly - .3), ang = Math.atan2(-gy, gx) + Math.PI / 2;
-        const X = V.X(lx), Y = V.Y(ly), pad = 20 * K; if (X < V.X(V.x0) + pad || X > V.X(V.x1) - pad || Y < V.Y(V.y1) + pad || Y > V.Y(V.y0) - pad) return;   /* no number cut by the edge */
-        if (blocked(X - 14 * K, Y - 9 * K, X + 14 * K, Y + 9 * K)) return; keep(X - 16 * K, Y - 10 * K, X + 16 * K, Y + 10 * K);
+        const X = V.X(lx), Y = V.Y(ly), tw = c.measureText(String(ft)).width, hw = tw / 2 + 2 * K, co = Math.abs(Math.cos(ang)), si = Math.abs(Math.sin(ang)), bw = hw * co + 7 * K * si + 2 * K, bh = hw * si + 7 * K * co + 2 * K;
+        if (blocked(X - bw, Y - bh, X + bw, Y + bh)) return; keep(X - bw, Y - bh, X + bw, Y + bh);
+        if (offEdge(X - bw, Y - bh, X + bw, Y + bh)) return;
         c.save(); c.translate(X, Y); c.rotate(ang > Math.PI / 2 || ang < -Math.PI / 2 ? ang + Math.PI : ang);
-        const tw = c.measureText(String(ft)).width; c.fillStyle = "rgba(232,226,200,.85)"; c.fillRect(-tw / 2 - 2 * K, -7 * K, tw + 4 * K, 14 * K);
+        c.fillStyle = "rgba(232,226,200,.85)"; c.fillRect(-tw / 2 - 2 * K, -7 * K, tw + 4 * K, 14 * K);
         c.fillStyle = "#4a3f2e"; c.fillText(String(ft), 0, 0); c.restore();
       });
     }
@@ -188,7 +193,7 @@ export function makeStory(land, close = null) {
         if (t === 5) return; const e = elevAt(wx, wy); if (riseAt(wx, wy) < 250) return;
         for (const [dx, dy] of [[.5, 0], [-.5, 0], [0, .5], [0, -.5], [.35, .35], [-.35, .35], [.35, -.35], [-.35, -.35]]) if (elevAt(wx + dx, wy + dy) > e) return;
         const ft = Math.round(e / 10) * 10, label = ft.toLocaleString("en-US"), q = 5 * K;
-        if (px < V.X(V.x0) + 8 * K || px > V.X(V.x1) - 48 * K || py < V.Y(V.y1) + 10 * K || py > V.Y(V.y0) - 10 * K) return; keep(px - 7 * K, py - 9 * K, px + 44 * K, py + 9 * K);
+        keep(px - 7 * K, py - 9 * K, px + 44 * K, py + 9 * K); if (offEdge(px - 7 * K, py - 9 * K, px + 44 * K, py + 9 * K)) return;
         c.fillStyle = "#2d2925"; c.beginPath(); c.moveTo(px, py - q); c.lineTo(px + q * .9, py + q * .6); c.lineTo(px - q * .9, py + q * .6); c.closePath(); c.fill();
         c.font = `600 ${Math.max(10, 11 * K)}px "Barlow", "Segoe UI", sans-serif`; c.textAlign = "left"; c.textBaseline = "middle";
         const tw = c.measureText(label).width; c.fillStyle = "rgba(240,236,220,.85)"; c.fillRect(px + q * 1.3, py - 7 * K, tw + 4 * K, 14 * K);
@@ -203,11 +208,11 @@ export function makeStory(land, close = null) {
       grid(sp * 3.2, 60, (wx, wy, t, px, py, r3, r4) => { const e = elevAt(wx, wy); if (mtn(t) && riseAt(wx, wy) > 4000 && crest(wx, wy, .3)) peak(c, px, py, K, r3, r4, e > snowlineAt(wy)); });
     }
     grid(sp * .64, 20, (wx, wy, t, px, py, r3, r4) => { if (!blocked(px - 6 * K, py - 7 * K, px + 6 * K, py + 5 * K)) understory(c, wx, wy, t, px, py, r3, r4, K); });
-    /* no two trees trunk to trunk: of two closer than .55 of the spacing, the one with the lower draw goes. Told from the lattice alone, so overlapping sheets agree */
+    /* no two trees trunk to trunk: of two closer than half the spacing (less up and down, where crowns are tall), the one with the lower draw goes, even if no tree ends up growing on the other's spot. Told from the lattice alone, so overlapping sheets agree */
     const spot = (n, m) => { const a = Math.round(n * sp * 64), b = Math.round(m * sp * 64); return [n + hash(a, b, gs), m + hash(a, b, gs + 1), hash(a, b, gs + 7)]; };
     const crowded = (n, m) => { const [x, y, q] = spot(n, m); for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) if (i || j) { const [a, b, z] = spot(n + i, m + j); if (z > q && Math.hypot(a - x, (b - y) * 1.3) < .5) return true; } return false; };
     grid(sp, 0, (wx, wy, t, px, py, r3, r4, n, m) => { const s = speciesAt(wx, wy, t); if (!s || crowded(n, m)) return;
-      const k = K * (.86 + r3 * .32), [W, H] = SIZE[s.kind]; if (blocked(px - W * k, py - H * k, px + W * k, py + 3 * K)) return; TREE[s.kind](c, px, py, k, s.col); });
+      const k = K * (.86 + r3 * .32), [W, H] = SIZE[s.kind]; if (blocked(px - W * k, py - H * k, px + W * k, py + 3 * K)) return; place = [wx, wy]; TREE[s.kind](c, px, py, k, s.col); });
   }
   return { draw, speciesAt };
 }

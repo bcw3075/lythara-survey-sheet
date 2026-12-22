@@ -58,7 +58,7 @@ export function paintGround(land, buf, w, h, V, contours) {
           /* where the lines would close up (under 5 px apart) only the 500-ft ones are drawn */
           const steep = Math.hypot(E[k + 1] - E[k - 1], E[k + GW] - E[k - GW]) / (2 * CELL) * 5 > ivl(L) * V.ppm;
           if (idx) { heavy = 1; col = mix(col, [48, 38, 26], .6 * w); } else if (!steep) col = mix(col, [58, 48, 34], .34 * w); }
-        if (!heavy && (leftH || prevIdx[px])) col = mix(col, [48, 38, 26], .45);   /* the 500-ft lines are two pixels wide */
+        if (!heavy && t !== 5 && (leftH || prevIdx[px])) col = mix(col, [48, 38, 26], .45);   /* the 500-ft lines are two pixels wide */
         prevIdx[px] = heavy; leftH = heavy;
         leftL = L; prevRow[px] = L;
       }
@@ -94,6 +94,6 @@ export function renderMap(data) {
   paintGround(land, new Uint32Array(img.data.buffer), w, h, { ppm, wx: px => x0 + px / ppm, wy: py => y1 - py / ppm }, false);
   c.putImageData(img, 0, 0);
   const sp = .25, K = sp * ppm / 22;
-  makeStory(land).draw(c, { x0, x1, y0, y1, X: x => (x - x0) * ppm, Y: y => (y1 - y) * ppm }, sp, K, K);
+  makeStory(land).draw(c, { x0, x1, y0, y1, edge: true, X: x => (x - x0) * ppm, Y: y => (y1 - y) * ppm }, sp, K, K);
   return { canvas: cv, w, h, x0, y0, x1, y1, fingerprint: landFingerprint(land, { x0, x1, y0, y1 }), lines: land.lines };
 }

@@ -742,6 +742,16 @@ class SheetPanel extends foundry.applications.api.ApplicationV2 {
 /* ---------- pins keep one screen size, and crowded minor pins wait until you zoom in ---------- */
 const PIN_PX = 48, LABEL_PX = 15, RANK = { village: 0, gate: 1, ruin: 2, camp: 3, site: 4 };
 let hexLines = null, lineCache = null;
+/* a stream's course, from its source down, cut into runs of one screen width: thin where it starts, widening with the miles it has run */
+function streamRuns(kind, course) {
+  const runs = []; let run = 0, last = null;
+  course.forEach((p, i) => {
+    if (i) run += Math.hypot(p.x - course[i - 1].x, p.y - course[i - 1].y);
+    const px = Math.round(4 * ((kind === "river" ? 2.4 : 1) + 2.6 * Math.min(1, (run / 40) ** .6))) / 4;
+    last?.pts.push(p); if (last?.px !== px) runs.push(last = { px, pts: [p] });
+  });
+  return runs.filter(r => r.pts.length > 1);
+}
 function drawHexLines(zoom, state) {
   /* Drawn below the fog of war, so unexplored land still hides the road and creek. */
   const parent = canvas.environment ?? canvas.interface;
@@ -749,17 +759,16 @@ function drawHexLines(zoom, state) {
   /* lines run on across the world, so stop them at the map's edge */
   const r = canvas.dimensions.sceneRect; if (hexLines.mask && !hexLines.mask.destroyed) hexLines.mask.destroy();
   hexLines.mask = parent.addChild(new PIXI.Graphics().beginFill(0xffffff).drawRect(r.x, r.y, r.width, r.height).endFill());
-  const w = world(), lk = JSON.stringify([w.seed, w.lines]);
-  if (lineCache?.key !== lk) lineCache = { key: lk, courses: w.lines.map(l => ({ kind: l.kind, course: lineCourse(l, w.seed) })) };
+  const w = world(), climbs = id => { const h = (state.profiles?.[id]?.h ?? []).filter(v => v != null); return h.length > 1 && h[0] < h[h.length - 1]; };   /* drawn from its mouth */
+  const lk = JSON.stringify([w.seed, w.lines, w.lines.map(l => climbs(l.id))]);
+  if (lineCache?.key !== lk) lineCache = { key: lk, courses: w.lines.map(l => { const course = lineCourse(l, w.seed); return { kind: l.kind, course, runs: isStream(l) ? streamRuns(l.kind, climbs(l.id) ? [...course].reverse() : course) : null }; }) };
   const trace = pts => pts.forEach((pt, i) => { const p = toScene(canvas.scene, pt.x, pt.y); i ? hexLines.lineTo(p.x, p.y) : hexLines.moveTo(p.x, p.y); });
   hexLines.clear();
   for (const l of lineCache.courses) {
     if (!l.course.some(p => inFrame(state.frame, p, 2))) continue;
     /* travellers steer by these, so they stand out from the woods: a dark edge under a pale line. A stream starts thin and widens as it runs */
-    if (l.kind === "creek" || l.kind === "river") {
-      const runs = []; let run = 0, last = null;
-      l.course.forEach((p, i) => { if (i) run += Math.hypot(p.x - l.course[i - 1].x, p.y - l.course[i - 1].y); const px = Math.round((l.kind === "river" ? 2.4 : 1) * 4 + 2.6 * 4 * Math.min(1, (run / 40) ** .6)) / 4; if (last?.px === px) last.pts.push(p); else { last?.pts.push(p); runs.push(last = { px, pts: [p] }); } });
-      for (const [wide, color, alpha] of [[1.6, 0x12344a, .8], [0, 0x5fb4d8, 1]]) for (const r of runs) { hexLines.lineStyle({ width: (r.px + wide) / zoom, color, alpha, cap: PIXI.LINE_CAP.ROUND, join: PIXI.LINE_JOIN.ROUND }); trace(r.pts); }
+    if (l.runs) {
+      for (const [wide, color] of [[1.6, 0x12344a], [0, 0x5fb4d8]]) for (const r of l.runs) { hexLines.lineStyle({ width: (r.px + wide) / zoom, color, alpha: 1, cap: PIXI.LINE_CAP.ROUND, join: PIXI.LINE_JOIN.ROUND }); trace(r.pts); }
     } else for (const [px, color] of l.kind === "track" ? [[3, 0x3a2c1c], [1.4, 0xd8c493]] : [[4.6, 0x3a2c1c], [2.4, 0xe8d6a4]]) { hexLines.lineStyle(px / zoom, color, 1); trace(l.course); }
   }
   /* A pale line under a dark one keeps the hex edges readable on both dark forest and pale pasture. */

@@ -6,6 +6,7 @@ Renders `scripts/encounter.mjs` in headless Chromium (Playwright), outside Found
 - `node render.js '<jobs JSON>' [outDir]` renders jobs (see the header of render.js).
 - `node find.js sheetA.json` lists solid spots of each terrain type.
 - `node read.js` checks `readPlan` (what `api.readEncounterMap` returns) on every spot in `spots.json`.
+- `node land.mjs` checks `readLand` on the same spots; `node sheet.mjs` records how both sheets are drawn: nothing grows on a line or number, no number is cut, and a sheet's edge beside a number changes no plant.
 - `node unit.mjs [part of a name]`, `node party.mjs` and `node explore.js` need none of that data: `world.mjs` is a made-up world and `standin.mjs` a small stand-in for Foundry. The stand-in proves this module's logic, not Foundry's behaviour.
 - `python3 contact.py seasons 0.02,0.55` and `python3 contact.py slider rocks` build contact sheets in `out/`.
 
