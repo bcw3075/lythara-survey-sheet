@@ -5,7 +5,7 @@ class Container { constructor() { this.children = []; } addChild(c) { this.child
 globalThis.PIXI = { Graphics, Container, LINE_CAP: {}, LINE_JOIN: {} };
 globalThis.requestAnimationFrame = f => setTimeout(f, 5);
 const D = foundry.applications.api.DialogV2 = { confirm: async () => true, wait: async () => null, input: async () => null };
-const M = await import("/scripts/main.mjs");
+const M = await import("/scripts/main.mjs"), R0 = await import("/scripts/render.mjs");
 const eq = (a, b, m) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m ?? ""} got ${JSON.stringify(a)}, expected ${JSON.stringify(b)}`); }, ok = (a, m) => { if (!a) throw new Error(m); };
 const test = async (name, fn) => { try { await fn(); console.log("PASS", name); } catch (e) { console.log("FAIL", name, "\n    ", String(e.message).slice(0, 400)); } };
 const st = s => s.getFlag(ID, "state"), until = async (f, ms = 15000) => { const t = performance.now(); while (!f()) { if (performance.now() - t > ms) throw new Error("it never happened: " + f); await tick(20); } };
@@ -44,6 +44,10 @@ export default async () => {
     T.mapKey.onChange(); await tick(300); const el = document.querySelector(".lss-key ul") ?? [...document.querySelectorAll("ul")].at(-2); eq(el.querySelectorAll("canvas").length, K.KEY_GROUND.length); T.mapKey.onChange(); await tick(20); ok(!document.contains(el), "it didn't close");
     ({ A, map } = await world()); const gm = game.user.isGM, bar = () => { const c = { tokens: { tools: {} } }; fire("getSceneControlButtons", c); return [!!c.lythara, !!c.tokens.tools.mapKey]; };
     try { game.user.isGM = false; canvas.scene = A; eq(bar(), [false, true]); canvas.scene = map; eq(bar(), [false, false]); } finally { game.user.isGM = gm; } });
+  await test("a sheet a little over 8,192 px is saved at that size, and is still read at the right place; one far over isn't shrunk", async () => { for (const [miles, wide] of [[56, 8192], [66, 9900]]) { await world(); const C = lev(sheet("C", { x0: -30, x1: miles - 30, y0: 0, y1: 4 })), n = F.uploads.length; await M.renderSheet(C); ok(F.uploads.length > n, "not uploaded");
+      const img = new Image(); img.src = C.levels.contents[0].background.src; await img.decode(); eq(img.naturalWidth, wide); eq(C.width, miles * 150);
+      const full = R0.renderMap({ seed: S.world.seed, frame: st(C).frame, ...(e => ({ slice: e.sheet?.slice ?? e.slice, lines: [...e.lines, ...e.streams], pins: e.pins, paint: e.paint }))(M.exportSheet(C)) }).canvas.getContext("2d");
+      for (const x of [-28, 0, miles - 32]) { const P = await M.sheetPatch(C, { x, y: 2 }, .5), at = full.getImageData(Math.round((P.x0 + 30) * 150), Math.round((4 - P.y1) * 150), P.N, P.N).data; let off = 0; for (let k = 0; k < at.length; k++) off += Math.abs(at[k] - P.d[k]); ok(off / at.length < 7, `${miles} miles, at ${x}: ${(off / at.length).toFixed(1)} off`); } } });
   await test("the hex tool says what to do again when the map changes, and only then", async () => { ({ A, map } = await world()); canvas.stage = { on() {}, off() {}, scale: { x: .2 } }; canvas.scene = A; const at = s => { canvas.scene = s; T.pickHexes.onChange(null, true); }; at(A); at(A); at(map); at(map); eq(notes.map(n => n.t.slice(0, 14)), ["Open the World", "Click hexes on"]); });
   await test("lines are traced again for a zoom or a change, not for a pan; and a player's page follows a redraw", async () => { ({ A } = await world()); await M.renderSheet(A); await tick(60); let raf = null; const was = globalThis.requestAnimationFrame; globalThis.requestAnimationFrame = f => { raf = f; };
     const frame = () => { drawn = 0; const f = raf; raf = null; f?.(); return drawn; }; Object.assign(canvas, { scene: A, ready: true, environment: new Container(), interface: new Container(), dimensions: A.dimensions, stage: { on() {}, off() {}, scale: { x: .2 }, worldTransform: { apply: p => p } }, notes: { controlled: [], placeables: [] } });

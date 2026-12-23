@@ -11,7 +11,7 @@ const ID = "lythara-survey-sheet";
 const IMAGE_DIR = "assets/map-tools";
 const PIN_FOLDER = "Survey Sheet Pins";
 const KIND_ICON = { village: "icons/svg/village.svg", camp: `modules/${ID}/icons/camp.svg`, ruin: `modules/${ID}/icons/ruin.svg`, gate: `modules/${ID}/icons/gate.svg`, site: `modules/${ID}/icons/site.svg` };
-const RENDER_VERSION = 11, MAX_PX = 16000, MARGIN = 3;
+const RENDER_VERSION = 11, MAX_PX = 16000, OLD_PX = 8192, MARGIN = 3;
 const PIN_STYLE = { hasBackground: false, alwaysShowTooltip: true, dropShadowEnabled: true, dropShadowColor: "#000000", dropShadowAlpha: 0.8, dropShadowDistance: 0, dropShadowBlur: 2, dropShadowAngle: 0, strokeColor: "#000000", strokeAlpha: 1, strokeThickness: 4 };
 
 const FP = () => foundry.applications.apps.FilePicker.implementation;
@@ -398,7 +398,7 @@ export async function renderSheet(scene, { force = false } = {}) {
   else {
     const lines = await linesIn(w, meta, data, st.frame); streams = packStreams(lines, st.frame); if (lines.without) drawnFor = null;
     const R = renderMap({ seed: w.seed, frame: st.frame, slice, paint: w.paint, lines, pins: w.pins });
-    const blob = await new Promise(res => R.canvas.toBlob(res, "image/webp", 0.82));
+    const blob = await new Promise(res => fitOld(R.canvas).toBlob(res, "image/webp", 0.82));
     if (!blob) throw new Error("This browser couldn't make the map image.");
     try { await FP().createDirectory("data", IMAGE_DIR); } catch (e) { /* already there */ }
     const slot = st.slot === "a" ? "b" : "a", rev = foundry.utils.randomID(8);
@@ -559,6 +559,13 @@ const GROUND_NAMES = { 0: "fields", 1: "open rough ground", 2: "woods", 3: "old 
    (crowns stand up to ~.3 mi north of their ground). Candidate centres within ~half a mile are scored on how closely the map's
    ground mix matches, plus a little for distance; if the mix can't fit in the chosen size, bigger maps are tried. */
 const GROUP = t => t === TUNDRA ? "open" : t === TERRAIN.woods || t === TERRAIN.old ? "woods" : t === TERRAIN.snow ? "snow" : t === TERRAIN.crag || t === TERRAIN.bad ? "crag" : t === TERRAIN.water ? "water" : "open";
+/* Older graphics cards show nothing at all past 8,192 px (Foundry's "Troubleshooting Scene Loading Issues" says about 8,000). A picture a little
+   over is saved at that size, and Foundry stretches it over the scene, which keeps its own size. One far over keeps its detail instead. */
+function fitOld(cv) {
+  const k = OLD_PX / Math.max(cv.width, cv.height); if (k >= 1 || k < .85) return cv;
+  const c = document.createElement("canvas"); c.width = Math.round(cv.width * k); c.height = Math.round(cv.height * k);
+  const g = c.getContext("2d"); g.imageSmoothingQuality = "high"; g.drawImage(cv, 0, 0, c.width, c.height); return c;
+}
 /* the sheet picture's mix around a world point: tree green, snow white, crag grey, water blue, open tan (ink and shadow skipped) */
 const sheetImgs = new Map();
 async function sheetImage(scene) {
@@ -571,10 +578,11 @@ async function sheetImage(scene) {
 const pixClass = (r, gg, b) => { const mx = Math.max(r, gg, b), mn = Math.min(r, gg, b), L = (r + gg + b) / 3, sat = mx ? (mx - mn) / mx : 0;
   if (L < 70) return null; return b > r + 12 && b >= gg - 4 ? "water" : gg >= r - 2 && gg - b > 22 ? "woods" : sat < .14 ? (L > 175 ? "snow" : "crag") : "open"; };
 /* the sheet picture around a world point, half-size R miles: pixels and where they sit */
-async function sheetPatch(scene, w, R) {
+export async function sheetPatch(scene, w, R) {
   const img = await sheetImage(scene); if (!img) return null;
   const f = scene.getFlag(ID, "state").frame, px = Math.round((w.x - f.x0) * PPM), py = Math.round((f.y1 - w.y) * PPM), n = Math.ceil(R * PPM), N = 2 * n + 1;
-  const c = document.createElement("canvas"); c.width = c.height = N; const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(img, px - n, py - n, N, N, 0, 0, N, N);
+  const c = document.createElement("canvas"); c.width = c.height = N; const g = c.getContext("2d", { willReadFrequently: true }); const kx = img.naturalWidth / ((f.x1 - f.x0) * PPM), ky = img.naturalHeight / ((f.y1 - f.y0) * PPM);   /* the picture may be saved a little smaller than the scene (fitOld) */
+  g.drawImage(img, (px - n) * kx, (py - n) * ky, N * kx, N * ky, 0, 0, N, N);
   return { d: g.getImageData(0, 0, N, N).data, N, x0: f.x0 + (px - n) / PPM, y1: f.y1 - (py - n) / PPM };
 }
 async function sheetMix(scene, w, R) {
