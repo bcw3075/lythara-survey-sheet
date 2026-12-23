@@ -5,7 +5,7 @@ import { classifyImage, surveyToPng, surveyFromPng, surveySlice, makeSliceReader
 import { FLOW_FILE, flowFromPng, flowKey, flowToPng, streamsIn, worldFlow, worldReader } from "./flow.mjs";
 import { harvestScene, restoreScene, growExplored, syncExploration, exploredArea } from "./explore.mjs";
 import { planEncounter, drawEncounter, parseNotes, streamFt, squareCosts, readPlan, readLand as landOfPlan, LAND_SCHEMA, TRUNK_THIN, TRUNK_THICK, trunkCover, FT_PER_MI, SQ_FT } from "./encounter.mjs";
-import { num, cleanPins, movedPins, cleanLines, cleanPaint, cleanHexes, gatesOf, outside, costRects, sunTimes, darknessAt, entrySquare, partySpots } from "./rules.mjs";
+import { num, cleanPins, movedPins, cleanLines, cleanPaint, cleanHexes, gatesOf, outside, costRects, sunTimes, darknessAt, entrySquare, partySpots, openSpot } from "./rules.mjs";
 
 const ID = "lythara-survey-sheet";
 const IMAGE_DIR = "assets/map-tools";
@@ -497,9 +497,9 @@ export async function applyPasted(raw) {
   const moved = Array.isArray(raw?.pins) ? movedPins(world().pins, cleanPins(raw.pins)) : [];
   if (!moved.length) return applySheet(raw);
   const n = moved.length, one = n === 1, list = moved.slice(0, 8).map(p => `<li>${esc(p.name)}, ${p.miles < .1 ? "less than a tenth of a mile" : `${p.miles.toFixed(1)} miles`}</li>`).join("") + (n > 8 ? `<li>and ${n - 8} more</li>` : "");
-  const pick = await askOnce(() => foundry.applications.api.DialogV2.wait({ window: { title: "Move pins?" }, rejectClose: false,
+  const pick = await askOnce(() => foundry.applications.api.DialogV2.wait({ ...asks(), window: { title: "Move pins?" }, rejectClose: false,
     content: `<p>This data has ${one ? "a pin" : `${n} pins`} in a different place from the map now. If you dragged ${one ? "it" : "them"} after copying the data, keep ${one ? "it" : "them"} where ${one ? "it is" : "they are"}.</p><ul>${list}</ul><p>Everything else in the data is applied either way.</p>`,
-    buttons: [{ action: "keep", label: one ? "Keep the pin where it is" : "Keep the pins where they are", icon: "fa-solid fa-thumbtack", default: true }, { action: "move", label: one ? "Move the pin" : "Move the pins", icon: "fa-solid fa-arrows-up-down-left-right" }, { action: "cancel", label: "Cancel", icon: "fa-solid fa-xmark" }] }));
+    buttons: [{ action: "keep", label: one ? "Keep the pin where it is" : "Keep the pins where they are", icon: "fa-solid fa-thumbtack", default: true, class: MAIN }, { action: "move", label: one ? "Move the pin" : "Move the pins", icon: "fa-solid fa-arrows-up-down-left-right" }, { action: "cancel", label: "Cancel", icon: "fa-solid fa-xmark" }] }));
   if (pick !== "keep" && pick !== "move") return null;
   return applySheet(raw, undefined, { keep: pick === "keep" ? moved.map(p => p.id) : [] });
 }
@@ -648,7 +648,7 @@ async function askEncounter(scene, w, g = {}) {
   encStyle();
   const D = foundry.applications.api.DialogV2, def = `Encounter: ${scene.name} (${w.x.toFixed(2)}, ${w.y.toFixed(2)})`, place = g.place ?? "none";
   const near = g.nearby ?? [], opt = (v, l, sel) => `<option value="${v}"${sel ? " selected" : ""}>${esc(l)}</option>`;
-  return D.input({ window: { title: g.fight ? "Fight here" : "Encounter map on a spot", resizable: true }, classes: ["lss-enc"], position: { width: 640, height: Math.min(window.innerHeight - 40, 760), top: 20 }, ok: { label: g.fight ? "Fight here" : "Make the map" },
+  return D.input({ ...asks("lss-enc"), window: { title: g.fight ? "Fight here" : "Encounter map on a spot", resizable: true }, position: { width: 640, height: Math.min(window.innerHeight - 40, 760), top: 20 }, ok: { label: g.fight ? "Fight here" : "Make the map", class: MAIN },
     content: `${near.length ? `<div class="form-group"><label>Map</label><select name="reuse">${opt("", "Build a new map", false)}${near.map((n, i) => opt(n.id, `Use “${n.name}” (${n.ft} ft away)`, i === 0)).join("")}</select></div>
       <p class="hint">An encounter map already covers this spot. Using it keeps its tokens, notes and drawings; the settings below only apply to a new map.</p>` : ""}
       <p>An encounter map centred on ${g.fight ? "the party" : "the spot you clicked"}, ${Math.abs(w.x).toFixed(2)} mi ${w.x < 0 ? "west" : "east"} and ${Math.abs(w.y).toFixed(2)} mi ${w.y < 0 ? "south" : "north"} of the world origin.</p>${g.fight && g.wanted ? `<p>Where the party stands the sheet shows <b>${esc(g.wanted)}</b>.</p>` : ""}${!g.fight && g.ground ? `<p>Around your click the sheet shows <b>${esc(g.wanted)}</b>. Best match nearby: <b>${esc(g.ground)}</b>${g.water ? `. The ${g.water} you clicked runs through it` : ""}${g.moved > .005 ? `, ${Math.round(g.moved * FT_PER_MI)} ft from your click` : ""}${g.cols && g.cols !== 40 ? `, on a ${g.cols}×${g.rows} map so it all fits` : ""}.</p>` : ""}
@@ -717,37 +717,63 @@ let panel = null;
 const refreshPanel = () => { if (panel?.rendered) panel.render(); };
 let pinTimer = 0;
 Hooks.on("controlNote", () => { clearTimeout(pinTimer); pinTimer = setTimeout(refreshPanel, 50); });   /* the origin button waits for a selected pin */
-/* a window opens where this user left it, in the size they gave it, and never exactly over another open window */
-const PANEL_POS = "panelPos";
+/* a window opens where this user left it, else at its own first place, and never with its corner on another window's (`openSpot`) */
+const PANEL_POS = "panelPos", KEY_POS = "keyPos";
+/* where every other open window has its corner, Foundry's older kind (PF2e's sheets) too */
+const corners = app => [...foundry.applications.instances.values(), ...Object.values(ui.windows ?? {})].filter(a => a !== app && a.rendered && (a.hasFrame || a.popOut)).map(a => ({ left: a.position?.left, top: a.position?.top }));
+/* puts a window that has just opened at a free spot near where it was meant to stand, and says where that is */
+function settle(app, want = app.position) {
+  const el = app.element, spot = openSpot(want, corners(app), { width: el?.offsetWidth, height: el?.offsetHeight }, { width: window.innerWidth, height: window.innerHeight });
+  if (spot.left !== app.position.left || spot.top !== app.position.top) app.setPosition(spot);
+  return { left: app.position.left, top: app.position.top };
+}
+/* what the module's questions share: the look (its main button is `MAIN`), and the free spot. render: once it is on the screen */
+const MAIN = "lss-main", asks = (...classes) => ({ classes: ["lss-ask", ...classes], render: (ev, dialog) => { if (!dialog.lssSettled) { dialog.lssSettled = true; settle(dialog); } } });
+class PlacedWindow extends foundry.applications.api.ApplicationV2 {
+  /* PLACE: the setting that keeps its place. FIRST: where it opens until it has been moved; what it leaves out is the middle of the screen */
+  static PLACE = ""; static FIRST = {};
+  #saveTimer = 0; #from = null; #moved = {};
+  async open() {
+    const own = this.constructor.DEFAULT_OPTIONS.position, kept = game.settings.get(ID, this.constructor.PLACE) ?? {}, first = this.constructor.FIRST, set = Number.isFinite;
+    this.#from = null; this.#moved = {};
+    await this.render({ force: true, position: { width: set(kept.width) ? kept.width : own.width, height: set(kept.height) ? kept.height : own.height } });
+    const el = this.element, middle = { left: Math.round((window.innerWidth - el.offsetWidth) / 2), top: Math.round((window.innerHeight - el.offsetHeight) / 2) };
+    settle(this, [kept, first].find(p => set(p.left) && set(p.top)) ?? middle);
+    /* only a hand on the title bar or the corner moves a window for good: Foundry also moves one that grew past the edge of the screen */
+    el.addEventListener("pointerdown", ev => {
+      if (!ev.target.closest?.(".window-header, .window-resize-handle")) return;
+      this.#from = { ...this.position }; const win = el.ownerDocument.defaultView ?? window, up = () => { for (const t of ["pointerup", "pointercancel"]) win.removeEventListener(t, up, true); setTimeout(() => { this.#from = null; }, 100); };
+      for (const t of ["pointerup", "pointercancel"]) win.addEventListener(t, up, true);
+    }, true);
+    return this;
+  }
+  _onPosition(position) {
+    super._onPosition(position); const from = this.#from; if (!from || this.minimized || this.element?.ownerDocument !== document) return;
+    if (position.left !== from.left || position.top !== from.top) Object.assign(this.#moved, { left: position.left, top: position.top });
+    for (const k of ["width", "height"]) if (position[k] !== from[k]) this.#moved[k] = position[k];
+    clearTimeout(this.#saveTimer); this.#saveTimer = setTimeout(() => this.#keepPlace(), 400);
+  }
+  /* kept a moment after the last move, and at once when it closes */
+  #keepPlace() {
+    clearTimeout(this.#saveTimer); const moved = this.#moved; this.#moved = {};
+    if (Object.keys(moved).length) game.settings.set(ID, this.constructor.PLACE, { ...game.settings.get(ID, this.constructor.PLACE), ...moved });
+  }
+  async _preClose(options) { this.#keepPlace(); return super._preClose(options); }
+}
 function openPanel() {
   panel ??= new SheetPanel();
   if (panel.rendered) return panel.render({ force: true });
   panel.tabGroups.main = "sheet"; if (!busy) panel.statusText = "";
-  const { left, top, width, height } = game.settings.get(ID, PANEL_POS) ?? {}, num = v => typeof v === "number" && Number.isFinite(v), position = { width: num(width) ? width : 480, height: num(height) ? height : "auto" };
-  if (num(left) && num(top)) Object.assign(position, { left, top });
-  return panel.render({ force: true, position }).then(() => panel.stepAside());
+  return panel.open();
 }
-class SheetPanel extends foundry.applications.api.ApplicationV2 {
-  static DEFAULT_OPTIONS = { id: "lss-panel", classes: ["lss-panel"], window: { title: "Survey Sheet", resizable: true, contentClasses: ["standard-form"] }, position: { width: 480, height: "auto" } };
+class SheetPanel extends PlacedWindow {
+  static DEFAULT_OPTIONS = { id: "lss-panel", classes: ["lss-panel"], window: { title: "Survey Sheet", icon: "fa-solid fa-sliders", resizable: true, contentClasses: ["standard-form"] }, position: { width: 480, height: "auto" } };
+  static PLACE = PANEL_POS;
   tabGroups = { main: "sheet" };
-  #saveTimer = 0; #aside = null;
-  /* where it stands is kept a moment after it was last moved, and at once when it closes. A spot it was only pushed to by another window is not kept */
-  #keepPlace() {
-    clearTimeout(this.#saveTimer); if (!this.rendered || this.minimized) return;
-    const p = this.position, a = this.#aside, moved = !a || a.left !== p.left || a.top !== p.top, was = game.settings.get(ID, PANEL_POS) ?? {}, now = { left: moved ? p.left : was.left, top: moved ? p.top : was.top, width: p.width, height: p.height };
-    if (["left", "top", "width", "height"].some(k => now[k] !== was[k])) game.settings.set(ID, PANEL_POS, now);
-  }
-  _onPosition(position) { super._onPosition(position); clearTimeout(this.#saveTimer); this.#saveTimer = setTimeout(() => this.#keepPlace(), 400); }
-  async _preClose(options) { this.#keepPlace(); return super._preClose(options); }
   /* a height the GM dragged the window to outlasts a change of tab */
   changeTab(tab, group, options = {}) { if (typeof this.position.height === "number") options.updatePosition ??= false; return super.changeTab(tab, group, options); }
-  /* never exactly over another open window: down and right by a title bar, or up and left where there is no room */
-  stepAside() {
-    this.#aside = null; const others = [...foundry.applications.instances.values()].filter(a => a !== this && a.rendered && a.hasFrame).map(a => a.position), on = p => others.some(o => Math.abs(o.left - p.left) < 24 && Math.abs(o.top - p.top) < 24), from = { left: this.position.left, top: this.position.top };
-    if (on(from)) for (const step of [36, -36]) for (let i = 1; i <= 6; i++) { this.setPosition({ left: from.left + step * i, top: from.top + step * i }); const { left, top } = this.position; if (!on({ left, top })) { this.#aside = { left, top }; return; } }
-  }
   async _renderHTML() {
-    const el = document.createElement("div"), sv = survey(), here = canvas.scene, isMap = isWorldMap(here), isSheet = !!here?.getFlag(ID, "state")?.frame, w = world();
+    const el = document.createElement("div"), seen = exploredArea(), miles = Math.round(seen), sv = survey(), here = canvas.scene, isMap = isWorldMap(here), isSheet = !!here?.getFlag(ID, "state")?.frame, w = world();
     const hexMap = here?.grid?.type >= 2 && !isSheet, pin = canvas.notes?.controlled?.length > 0, n = picked.size;
     /* a greyed button says why: the reason stands under it, and a button with nothing wrong has none */
     const btn = (id, label, why = "", tip = "", cls = "") => `<button type="button" data-do="${id}" class="${cls}"${why ? " disabled" : ""}${tip && !why ? ` data-tooltip="${esc(tip)}"` : ""}>${label}</button>`;
@@ -756,36 +782,41 @@ class SheetPanel extends foundry.applications.api.ApplicationV2 {
     const noMake = !isMap ? (sv ? "Open the World Map to pick hexes for a sheet." : "Survey the World Map before making a sheet.") : n ? "" : "Use “Pick hexes for a sheet” on the left bar, then click hexes on the map.";
     const noSheet = isSheet ? "" : "Open a sheet to redraw it.", tab = (id, label) => `<a data-action="tab" data-group="main" data-tab="${id}" class="${this.tabGroups.main === id ? "active" : ""}">${label}</a>`;
     const page = (id, html) => `<section class="tab ${this.tabGroups.main === id ? "active" : ""}" data-group="main" data-tab="${id}">${html}</section>`;
-    el.innerHTML = `
+    /* a tab's one main action stands at the right end of the window's foot, with the reason beside it when it is greyed */
+    const foot = (id, button, why = "") => `<footer class="tab lss-foot ${this.tabGroups.main === id ? "active" : ""}" data-group="main" data-tab="${id}">${hint(why)}${button}</footer>`;
+    el.className = "lss-page"; el.innerHTML = `
       <nav class="sheet-tabs tabs">${tab("sheet", "This sheet")}${tab("world", "World map")}${tab("encounter", "Encounter maps")}</nav>
+      <div class="lss-body">
       ${page("sheet", `
-        <p>The party has seen about ${exploredArea()} square miles.</p>
-        <div class="lss-row">${btn("explore", "Carry exploration everywhere", "", "Shows what the players have revealed on every sheet and on the World Map", "bright")}</div>
+        <p>The party has seen ${seen && !miles ? "less than a square mile" : `about ${miles.toLocaleString()} square mile${miles === 1 ? "" : "s"}`}.</p>
         <div class="lss-row">${btn("refresh", "Redraw this sheet", noSheet)}</div>${hint(noSheet)}
         <details class="lss-data"><summary>Bring in data from the Survey Sheet page</summary>
           <textarea id="lss-paste" aria-label="Survey Sheet data" placeholder="Paste the copied data here"></textarea>
           <div class="lss-row">${btn("apply", "Apply to map")}${btn("copy", "Copy current sheet", noSheet && "x", "Copies this sheet, to paste into the Survey Sheet page")}</div>${hint(isSheet ? "" : "Open a sheet to copy it.")}
         </details>
-        <hr><h4>Maintenance</h4>
+        <h4>Maintenance</h4>
         <div class="lss-row">${btn("refreshAll", "Redraw all sheets", "", "Draws again every sheet whose land, pins or lines have changed")}</div>
         <div class="lss-row">${btn("link", "Link sheets at their edges", "", "Rebuilds the strips that carry tokens from one sheet to the next")}${btn("organize", "Tidy sheets into the folder", "", `Moves every sheet into the ${SHEET_FOLDER} folder`)}</div>`)}
       ${page("world", `
         <p>${sv ? `Surveyed ${new Date(sv.date).toLocaleDateString()}: ${sv.w} by ${sv.h} miles.` : "The World Map hasn't been surveyed yet."}${w.origin ? "" : " No world origin is set."}</p>
         <div class="form-group"><label for="lss-name">Region name</label><div class="form-fields"><input type="text" id="lss-name" placeholder="e.g. North Hills" ${isMap ? "" : "disabled"}></div></div>
-        <div class="lss-row">${btn("make", `Make a sheet from ${n} picked hex${n === 1 ? "" : "es"}`, noMake, "", "bright")}</div>${hint(noMake)}
-        <hr><h4>Survey</h4>
+        <h4>Survey</h4>
         <div class="lss-row">${btn("origin", "Set origin at the selected pin", noPin, "Every sheet, pin and line is measured from the origin")}${btn("survey", "Survey this map", noOrigin, "Reads the painted map mile by mile, so sheets can be made from it")}</div>${hint(noPin, noOrigin)}`)}
       ${page("encounter", `
-        <div class="lss-row">${btn("encParty", "Encounter map where the party is", "", "", "bright")}</div>
+        <p>Makes a map of the ground where the party stands, with the party on it.</p>
         <p class="hint">To plan one ahead, use “Encounter map on a spot” on the left bar, then click a spot on a sheet or the World Map.</p>`)}
-      <p class="lss-status" id="lss-status" role="status"></p>`;
+      </div>
+      <p class="lss-status" id="lss-status" role="status"></p>
+      ${foot("sheet", btn("explore", "Carry exploration everywhere", "", "Shows what the players have revealed on every sheet and on the World Map", MAIN))}
+      ${foot("world", btn("make", `Make a sheet from ${n} picked hex${n === 1 ? "" : "es"}`, noMake, "", MAIN), noMake)}
+      ${foot("encounter", btn("encParty", "Encounter map where the party is", "", "", MAIN))}`;
     return el;
   }
   /* the window is drawn again as hexes are picked, scenes change and jobs finish; what was typed, pasted or reported stays */
   _replaceHTML(result, content) {
     for (const id of ["#lss-name", "#lss-paste"]) { const was = content.querySelector(id); if (was) result.querySelector(id).value = was.value; }
     if (content.querySelector(".lss-data")?.open) result.querySelector(".lss-data").open = true;
-    content.replaceChildren(result);
+    const down = content.querySelector(".lss-body")?.scrollTop ?? 0; content.replaceChildren(result); result.querySelector(".lss-body").scrollTop = down;
     result.querySelector(".lss-data").addEventListener("toggle", () => { if (!this.minimized && this.position.height === "auto") this.setPosition(); });   /* the window grows and shrinks with it */
     result.querySelector("#lss-status").textContent = this.statusText ?? "";
     const status = t => { this.statusText = t; const el = this.element?.querySelector("#lss-status"); if (el) el.textContent = t; };
@@ -794,7 +825,7 @@ class SheetPanel extends foundry.applications.api.ApplicationV2 {
     on('[data-do="origin"]', () => run(async () => {
       const n = canvas.notes.controlled[0]?.document; if (!n) throw new Error("Select a pin on this map first.");
       const have = sheetScenes().length;   /* every sheet, pin, line and explored mile is counted from the origin */
-      if (world().origin && have && !await askOnce(() => foundry.applications.api.DialogV2.confirm({ window: { title: "Move the world origin?" }, content: `<p>${have} sheet${have === 1 ? " is" : "s are"} already measured from the old origin. After the next survey, every sheet, pin, creek and road, and everything the party has explored, will sit on different ground.</p>` }).catch(() => false))) return "The origin stays where it was.";
+      if (world().origin && have && !await askOnce(() => foundry.applications.api.DialogV2.confirm({ ...asks(), window: { title: "Move the world origin?" }, yes: { label: "Move the origin" }, no: { label: "Keep the old origin", class: MAIN }, content: `<p>${have} sheet${have === 1 ? " is" : "s are"} already measured from the old origin. After the next survey, every sheet, pin, creek and road, and everything the party has explored, will sit on different ground.</p>` }).catch(() => false))) return "The origin stays where it was.";
       const o = await exclusive(() => setWorldOrigin(n.parent, n.x, n.y)); return `Origin set at ${n.text} (${o.x}, ${o.y}).`;   /* the pin's own map: another may be open by now */
     }, true));
     on('[data-do="survey"]', () => run(() => exclusive(async () => { const m = await surveyWorldMap(canvas.scene, f => status(`Surveying… ${Math.round(f * 100)}%`)); return `Surveyed ${m.w} by ${m.h} miles.`; }), true));
@@ -1196,14 +1227,14 @@ Hooks.once("init", () => {
   game.settings.register(ID, "sheetNav", { name: "Show sheets in the navigation bar", hint: "Off keeps the bar to the World Map and the active sheet; sheets stay in the Overland Sheets folder of the Scenes tab.", scope: "world", config: true, type: Boolean, default: false, onChange: () => { if (isActiveGM()) organizeSheets().catch(e => ui.notifications.error(e.message)); } });
   game.settings.register(ID, "survey", { scope: "world", config: false, type: Object, default: null });
   game.settings.register(ID, "streams", { scope: "world", config: false, type: Object, default: null });
-  game.settings.register(ID, PANEL_POS, { scope: "client", config: false, type: Object, default: {} });
+  for (const place of [PANEL_POS, KEY_POS]) game.settings.register(ID, place, { scope: "client", config: false, type: Object, default: {} });
   game.settings.register(ID, "heading", { scope: "world", config: false, type: Object, default: null });
   game.settings.register(ID, "explored", { scope: "world", config: false, type: Object, default: { version: 1, chunks: {}, harvested: {} } });
 });
 async function askExtend() {
   const scene = canvas.scene; if (!scene?.getFlag(ID, "encounter")) throw new Error("Open an encounter map first.");
   const st = scene.getFlag(ID, "encounter"), D = foundry.applications.api.DialogV2;
-  const o = await D.input({ window: { title: "Extend this map" }, ok: { label: "Extend" }, content: `<p>${st.cols}×${st.rows} squares now. Everything on the map stays where it is.${(st.generator ?? 1) < GENERATOR ? " This map was made by an older version of the module, so growing it draws all of it afresh: water and streams may change." : ""}</p>
+  const o = await D.input({ ...asks(), window: { title: "Extend this map" }, ok: { label: "Extend this map", class: MAIN }, content: `<p>${st.cols}×${st.rows} squares now. Everything on the map stays where it is.${(st.generator ?? 1) < GENERATOR ? " This map was made by an older version of the module, so growing it draws all of it afresh: water and streams may change." : ""}</p>
     <div class="form-group"><label>Edge</label><select name="side"><option value="north">North (top)</option><option value="east" selected>East (right)</option><option value="south">South (bottom)</option><option value="west">West (left)</option></select></div>
     <div class="form-group"><label>Squares to add</label><input type="number" name="squares" value="10" min="1" max="60"></div>` }).catch(() => null);
   if (!o) return;
@@ -1212,7 +1243,7 @@ async function askExtend() {
 }
 async function askReturn() {
   const scene = canvas.scene; if (!scene?.getFlag(ID, "encounter")) throw new Error("Open an encounter map first.");
-  const ok = await foundry.applications.api.DialogV2.confirm({ window: { title: "Back to the overland" }, content: "<p>Move the party back to the overland sheet at this spot, make that sheet active, and remove the party's tokens from this encounter map?</p>" }).catch(() => false);
+  const ok = await foundry.applications.api.DialogV2.confirm({ ...asks(), window: { title: "Back to the overland" }, yes: { label: "Go back", class: MAIN }, no: { label: "Stay here" }, content: "<p>Move the party back to the overland sheet at this spot, make that sheet active, and remove the party's tokens from this encounter map?</p>" }).catch(() => false);
   if (!ok) return;
   const r = await exclusive(() => returnFromEncounter(scene)); ui.notifications.info(`The party is back on ${r.to}.`);
 }
@@ -1231,8 +1262,9 @@ Hooks.on("canvasReady", () => {
    and the redraw marks where the tokens stand again. This hook runs before the teardown starts. */
 Hooks.on("updateScene", (scene, changed) => { if (("width" in changed || "height" in changed) && scene.getFlag(ID, "encounter") && canvas.scene?.id === scene.id) canvas.fog._updated = false; });
 /* The map key: what the colours and lines on a sheet mean. Anyone can open it, and it says nothing about what is where. */
-class KeyPanel extends foundry.applications.api.ApplicationV2 {
-  static DEFAULT_OPTIONS = { id: "lss-key", classes: ["lss-key"], window: { title: "Map key", contentClasses: ["standard-form"] }, position: { width: 460, height: "auto" } };
+class KeyPanel extends PlacedWindow {
+  static DEFAULT_OPTIONS = { id: "lss-key", classes: ["lss-key"], window: { title: "Map key", icon: "fa-solid fa-list-ul", contentClasses: ["standard-form"] }, position: { width: 460, height: "auto" } };
+  static PLACE = KEY_POS; static FIRST = { left: 120, top: 80 };   /* beside the left-hand bar: a key is read next to the map, and the Survey Sheet window opens in the middle */
   async _renderHTML() {
     const el = document.createElement("div"), part = (title, list, draw) => {
       const h = document.createElement("h4"), ul = document.createElement("ul"); h.textContent = title;
@@ -1245,7 +1277,7 @@ class KeyPanel extends foundry.applications.api.ApplicationV2 {
   _replaceHTML(result, content) { content.replaceChildren(result); }
 }
 let keyPanel = null;
-function toggleKey() { if (keyPanel?.rendered) return keyPanel.close(); keyPanel ??= new KeyPanel(); return keyPanel.render({ force: true }); }
+function toggleKey() { if (keyPanel?.rendered) return keyPanel.close(); keyPanel ??= new KeyPanel(); return keyPanel.open(); }
 const keyTool = order => ({ name: "mapKey", title: "Map key", icon: "fa-solid fa-list-ul", button: true, order, onChange: () => { toggleKey(); } });
 /* the module's own group in the left-hand bar (GM only). It works on the notes layer, so pins stay visible and draggable
    with its Select tool. */
@@ -1258,12 +1290,12 @@ Hooks.on("getSceneControlButtons", controls => {
     onChange: (ev, active) => { if (!active) { setPicking(false); setEncPlacing(false); told.clear(); } },
     tools: {
       select: { name: "select", title: "Select and move pins", icon: "fa-solid fa-expand", order: 1 },
-      pickHexes: { name: "pickHexes", title: "Pick hexes for a sheet", icon: "fa-solid fa-draw-polygon", order: 7, onChange: (ev, active) => { setPicking(active); howTo("pick", active, !survey() ? "Survey the World Map first, in the Survey Sheet window." : isWorldMap(canvas.scene) ? "Click hexes on the World Map to pick them; click one again to drop it. Then make the sheet in the Survey Sheet window." : "Open the World Map to pick hexes."); } },
+      pickHexes: { name: "pickHexes", title: "Pick hexes for a sheet", icon: "fa-solid fa-draw-polygon", order: 8, onChange: (ev, active) => { setPicking(active); howTo("pick", active, !survey() ? "Survey the World Map first, in the Survey Sheet window." : isWorldMap(canvas.scene) ? "Click hexes on the World Map to pick them; click one again to drop it. Then make the sheet in the Survey Sheet window." : "Open the World Map to pick hexes."); } },
       fightHere: { name: "fightHere", title: "Fight here", icon: "fa-solid fa-khanda", button: true, order: 2, onChange: () => fightHere().catch(e => ui.notifications.error(e.message)) },
       encounterHere: { name: "encounterHere", title: "Encounter map on a spot", icon: "fa-solid fa-chess-board", order: 3, onChange: (ev, active) => { setEncPlacing(active); howTo("spot", active, "Click a spot on a sheet or the World Map to make an encounter map there."); } },
       extendMap: { name: "extendMap", title: "Extend this map", icon: "fa-solid fa-expand-arrows-alt", button: true, order: 4, onChange: () => askExtend().catch(e => ui.notifications.error(e.message)) },
       backOverland: { name: "backOverland", title: "Back to the overland", icon: "fa-solid fa-person-walking-arrow-right", button: true, order: 5, onChange: () => askReturn().catch(e => ui.notifications.error(e.message)) },
-      surveySheet: { name: "surveySheet", title: "Survey Sheet", icon: "fa-solid fa-sliders", button: true, order: 8, onChange: () => { openPanel(); } },
+      surveySheet: { name: "surveySheet", title: "Survey Sheet", icon: "fa-solid fa-sliders", button: true, order: 9, onChange: () => { openPanel(); } },
       mapKey: keyTool(6)
     } };
 });

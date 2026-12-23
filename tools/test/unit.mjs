@@ -287,6 +287,12 @@ test("daylight: noon is light and midnight dark at the origin, all year; polar d
   for (let f = 0; f < 1; f += 1 / 343) { const s = R.sunTimes(f, 0); assert.equal(R.darknessAt(12, s), 0); assert.equal(R.darknessAt(0, s), .95); assert.ok(s.day > 8 && s.day < 16); for (let h = 0; h < 24; h++) { const d = R.darknessAt(h, s); assert.ok(d >= 0 && d <= .95); } }
   assert.equal(R.darknessAt(0, R.sunTimes(.5, 1400)), 0); assert.equal(R.darknessAt(12, R.sunTimes(0, 1400)), .95);
 });
+test("windows: never with a corner on another's, a title bar down and right, always on the screen", () => {
+  const size = { width: 480, height: 400 }, view = { width: 1000, height: 760 }, at = (spot, ...taken) => Object.values(R.openSpot(spot, taken, size, view));
+  assert.deepEqual(at({ left: 100, top: 80 }), [100, 80]); assert.deepEqual(at({ left: 100, top: 80 }, { left: 112, top: 68 }), [136, 116]); assert.deepEqual(at({ left: 100, top: 80 }, { left: 113, top: 80 }), [100, 80]);
+  assert.deepEqual(at({ left: 100, top: 80 }, { left: 100, top: 80 }, { left: 136, top: 116 }), [172, 152]); assert.deepEqual(at({ left: 4000, top: -50 }), [520, 0]); assert.deepEqual(at({ left: 520, top: 360 }, { left: 520, top: 360 }), [0, 0]);
+  assert.deepEqual(Object.values(R.openSpot({ left: 30, top: 30 }, [{ left: 0, top: 0 }], { width: 1200, height: 900 }, view)), [0, 0]);   /* bigger than the screen: nowhere else to go */
+});
 test("terrain rectangles cover exactly the squares asked for, once", () => {
   const cols = 13, rows = 9, c = [...Array(cols * rows)].map((_, k) => (k * 7 + (k >> 3)) % 3); for (const want of [0, 1, 2]) { const got = new Uint8Array(cols * rows); for (const r of R.costRects(c, cols, rows, want)) for (let j = r.j; j < r.j + r.h; j++) for (let i = r.i; i < r.e; i++) got[j * cols + i]++; c.forEach((v, k) => assert.equal(got[k], v === want ? 1 : 0)); }
 });

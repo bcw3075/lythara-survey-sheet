@@ -14,9 +14,9 @@ Scene.create=async d=>{await tick();const s=lev(new Scene(d));game.scenes.push(s
 /* a small ApplicationV2 */
 foundry.applications.instances=new Map();
 foundry.applications.api.ApplicationV2=class{constructor(){this.position={...this.constructor.DEFAULT_OPTIONS.position,left:100,top:100};this.renders=0}
- async render(o={}){if(!this.rendered&&!o.force)return this;const r=await this._renderHTML({},o);if(!this.element){this.element=document.createElement("div");this.element.innerHTML='<section class="window-content"></section>';document.body.append(this.element)}
- this._replaceHTML(r,this.element.querySelector(".window-content"),o);this.rendered=true;this.hasFrame=true;foundry.applications.instances.set("lss-panel",this);this.renders++;if(o.position)this.setPosition(o.position);return this}
- setPosition(p={}){Object.assign(this.position,p);this._onPosition(this.position);return this.position}_onPosition(){}async _preClose(){}async close(){await this._preClose({});this.element.remove();this.element=null;this.rendered=false;foundry.applications.instances.delete("lss-panel")}
+ async render(o={}){if(!this.rendered&&!o.force)return this;const r=await this._renderHTML({},o);if(!this.element){this.element=document.createElement("div");this.element.style.width="480px";this.element.className=this.constructor.DEFAULT_OPTIONS.classes.join(" ");this.element.innerHTML='<header class="window-header"></header><section class="window-content"></section>';document.body.append(this.element)}
+ this._replaceHTML(r,this.element.querySelector(".window-content"),o);this.rendered=true;this.hasFrame=true;foundry.applications.instances.set(this.constructor.DEFAULT_OPTIONS.id,this);this.renders++;if(o.position)this.setPosition(o.position);return this}
+ setPosition(p={}){Object.assign(this.position,p);this._onPosition(this.position);return this.position}_onPosition(){}async _preClose(){}async close(){await this._preClose({});this.element.remove();this.element=null;this.rendered=false;foundry.applications.instances.delete(this.constructor.DEFAULT_OPTIONS.id)}
  changeTab(t,g){this.tabGroups[g]=t}};
 const old=game.settings.get;S.panelPos={};S.explored={version:1,chunks:{},harvested:{}};S.sheetNav=false;
 export const N=240; const cells=new Uint8Array(N*N),sea=new Uint8Array(N*N),mass=new Uint8Array(N*N);

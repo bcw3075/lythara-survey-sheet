@@ -1,15 +1,32 @@
-.lss-panel .window-content { overflow-y: auto; }
-.lss-panel p, .lss-panel h4 { margin: 0; }
-.lss-panel nav.tabs { margin-bottom: 10px; }
-.lss-panel .tab.active { display: flex; flex-direction: column; gap: 8px; }
+/* What the module's windows and questions share. A window's one main action is the filled button at the right end of its foot, the same in both
+   themes (Foundry's own `bright` is plain in the light one). */
+.lss-panel, .lss-key, .lss-ask { --lss-line: color-mix(in srgb, var(--color-text-primary) 22%, transparent); }
+:is(.lss-panel, .lss-ask) button.lss-main { font-weight: bold; text-transform: none; }
+:is(.lss-panel, .lss-ask) button.lss-main:not(:disabled) { --button-background-color: var(--color-warm-1); --button-border-color: var(--color-cool-5); --button-text-color: var(--color-cool-5); --button-hover-background-color: var(--color-warm-2); --button-hover-border-color: var(--color-warm-3); --button-hover-text-color: var(--color-light-1); }
+.lss-ask .form-footer { justify-content: flex-end; }
+.lss-ask .form-footer > button { flex: 0 1 auto; width: auto; }
+.lss-ask .form-footer > button.lss-main { order: 1; }
+:is(.lss-panel, .lss-key) h4 { margin: 12px 0 8px; padding-bottom: 2px; border-bottom: 1px solid var(--lss-line); font-family: var(--font-sans); font-size: var(--font-size-16); font-weight: bold; color: var(--color-text-emphatic); }
+
+/* The Survey Sheet window: the tabs and the foot stay, what is between them scrolls */
+.lss-panel .window-content { overflow: hidden; }
+.lss-panel .lss-page { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.lss-panel .lss-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.lss-panel p { margin: 0; }
+.lss-panel nav.tabs { flex: none; margin-bottom: 10px; }
+.lss-panel nav.tabs [data-tab].active { box-shadow: inset 0 -2px 0 var(--color-warm-2); }
+.lss-panel section.tab.active { display: flex; flex-direction: column; gap: 8px; }
 .lss-panel .lss-row { display: flex; flex-wrap: wrap; gap: 6px; }
 .lss-panel .lss-row button { width: auto; flex: 1 1 auto; margin: 0; }
-.lss-panel hr { width: 100%; margin: 4px 0; }
 .lss-panel .lss-data summary { cursor: var(--cursor-pointer); }
 .lss-panel .lss-data[open] { display: flex; flex-direction: column; gap: 6px; }
 .lss-panel .lss-data textarea { width: 100%; height: 140px; margin: 6px 0; font-family: var(--font-monospace, monospace); }
-.lss-panel .lss-status { margin: 8px 0 0; }
+.lss-panel .lss-status { flex: none; margin: 12px 0 0; }
 .lss-panel .lss-status:empty { display: none; }
+.lss-panel .lss-foot { flex: none; margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--lss-line); }
+.lss-panel .lss-foot.active { display: flex; flex-direction: row; align-items: center; justify-content: flex-end; gap: 12px; }
+.lss-panel .lss-foot .hint { flex: 1 1 auto; min-width: 0; }
+.lss-panel .lss-foot button { flex: none; width: auto; margin: 0; }
 
 /* Encounter map here dialog: scrolls inside the screen, sliders two to a row */
 .lss-enc .window-content { overflow-y: auto; }
@@ -22,7 +39,7 @@
 
 /* The map key */
 .lss-key .window-content { overflow-y: auto; }
-.lss-key h4 { margin: 0 0 8px; }
+.lss-key h4:first-child { margin-top: 0; }
 .lss-key ul { list-style: none; margin: 0 0 14px; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; }
 .lss-key ul:last-child { margin-bottom: 0; }
 .lss-key li { display: flex; align-items: center; gap: 10px; margin: 0; min-width: 0; line-height: 1.2; }

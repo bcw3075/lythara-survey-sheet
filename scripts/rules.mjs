@@ -144,3 +144,14 @@ export function partySpots({ cols, rows, ci, cj, sizes, walls = [], slow = new S
   }
   return out;
 }
+
+/** Where a window opens: the spot asked for, brought back onto the screen, then a title bar down and right for as long as another window has its corner
+    there. A side it runs off starts again from the edge. spot and taken: { left, top }; size and view: { width, height }. */
+export function openSpot(spot, taken = [], size = {}, view = {}, step = 36, near = 12) {
+  const maxL = Math.max(0, (view.width ?? Infinity) - (size.width ?? 0)), maxT = Math.max(0, (view.height ?? Infinity) - (size.height ?? 0));
+  const inside = (left, top) => ({ left: Math.min(Math.max(0, left), maxL), top: Math.min(Math.max(0, top), maxT) });
+  const hit = p => taken.some(o => Math.abs(o.left - p.left) <= near && Math.abs(o.top - p.top) <= near);
+  let at = inside(spot.left, spot.top);
+  for (let i = 0; i < 40 && hit(at); i++) at = inside(at.left + step > maxL ? 0 : at.left + step, at.top + step > maxT ? 0 : at.top + step);
+  return at;
+}
