@@ -8,6 +8,7 @@
 .lss-panel .lss-data summary { cursor: var(--cursor-pointer); }
 .lss-panel .lss-data[open] { display: flex; flex-direction: column; gap: 6px; }
 .lss-panel .lss-data textarea { width: 100%; height: 140px; margin: 6px 0; font-family: var(--font-monospace, monospace); }
+.lss-panel .lss-status { margin: 8px 0 0; }
 .lss-panel .lss-status:empty { display: none; }
 
 /* Encounter map here dialog: scrolls inside the screen, sliders two to a row */

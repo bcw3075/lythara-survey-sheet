@@ -165,6 +165,7 @@ export const profileKey = (lines, seed) => strHash(JSON.stringify([seed | 0, lin
    stream had to cut deep or the ground stands high over it (rise), so that it meets that ground by itself before the valley's edge */
 const side = d => { d = Math.max(0, d - .09); return 120 * d + 150 * d * d; }, VALLEY = 1.25, FADE = .3;
 const valleySide = (d, cut, rise) => Math.max(side(d) * Math.max(1, cut / 200), rise * Math.min(1, Math.max(0, d - .09) / (VALLEY - FADE - .09)) ** 1.2);
+const STEEP = 1;
 const softMin = (a, b, k) => { const t = Math.max(0, k - Math.abs(a - b)) / k; return Math.min(a, b) - t * t * k * .25; };
 
 /** Build the land of a frame. slice: survey slice reader (openAt, classAt). lines: [{id, kind, pts, profile?}]; profile
@@ -233,6 +234,9 @@ export function buildLand({ seed = 1147, frame, slice, paint = "", lines = [], p
       const to = terrain[k] === T.water ? Math.min(e, at[k]) : softMin(e, at[k] + valleySide(D[k], cut[k], e - at[k]), 10); low = Math.min(low, e + (to - e) * (1 - ss(VALLEY - FADE, VALLEY, D[k]))); }
     if (near < VALLEY && V.length > 1) for (const { D, at } of V) if (D[k] < VALLEY) low = Math.max(low, Math.min(e, at[k] - 4000 * Math.max(0, D[k] - .1) - 8000 * (D[k] - near)));
     if (near < VALLEY) elev[k] = Math.max(terrain[k] === T.water ? 0 : 1, low); }
+  /* soil slides off a slope over about 45 degrees: bare rock there, whatever the World Map shows (paint and water stay) */
+  for (let j = 1; j < gh - 1; j++) for (let i = 1; i < gw - 1; i++) { const k = j * gw + i, t = terrain[k];
+    if (!byHand[k] && (t === T.woods || t === T.old || t === T.rough || t === T.hills) && Math.hypot(elev[k + 1] - elev[k - 1], elev[k + gw] - elev[k - gw]) > 2 * CELL * 5280 * STEEP) terrain[k] = T.crag; }
   /* distance from shore across water, in miles (two-pass chamfer); land is 0. Water art reads depth bands and ripples from it. */
   const shore = new Float32Array(gw * gh), BIG = 1e6, d1 = CELL, d2 = CELL * Math.SQRT2;
   for (let k = 0; k < shore.length; k++) shore[k] = terrain[k] === T.water ? BIG : 0;

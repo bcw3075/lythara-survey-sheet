@@ -15,7 +15,7 @@ const STORY_HOLLOW = .41, STORY_RIDGE = .64;
     creek or river, open(x, y): open ground within a birch's seed reach }. Without it (a sheet) the rules speak in cells. */
 export function makeStory(land, close = null) {
   const { tAt, elevAt, riseAt, reliefAt } = land, creekPts = land.waterPoints, seed = land.s, GW = land.gw, GH = land.gh, i0 = land.i0, j1 = land.j1;
-  const P = { oak: ["#616531", "#717436", "#535a2d", "#6a6e33"], old: ["#3c4324", "#474e2d", "#303623"], beech: ["#94993f", "#838a41", "#a8ad48"], birch: ["#b0b54e", "#a8ad48", "#bdbf5a"], hemlock: ["#2f4232", "#36493a", "#2a3b2e"], pine: ["#465a2e", "#506433", "#3e5230"], willow: ["#8d9a58", "#7c8e55", "#9aa562"] };
+  const P = { oak: ["#616531", "#717436", "#535a2d", "#6a6e33"], old: ["#3c4324", "#474e2d", "#303623"], beech: ["#94993f", "#838a41", "#a8ad48"], birch: ["#b0b54e", "#a8ad48", "#bdbf5a"], hemlock: ["#2f4232", "#36493a", "#2a3b2e"], pine: ["#465a2e", "#506433", "#3e5230"], spruce: ["#2c4236", "#365043", "#273b31"], willow: ["#8d9a58", "#7c8e55", "#9aa562"] };
   const style = { ...STYLE, ...(land.style ?? {}) };
   const INKT = "#20190f", s0 = seed | 0, near = new Float32Array(GW * GH).fill(9), rr = Math.ceil(.32 / CELL);
   for (const p of creekPts) {
@@ -37,7 +37,8 @@ export function makeStory(land, close = null) {
     const z = montane(x, y); if (z <= 0) return base;
     const k = Math.round(x * 97), m = Math.round(y * 97), h2 = hash(k, m, 34), h3 = hash(k, m, 35), pick = (kind, pal) => ({ kind, col: P[pal || kind][(h3 * P[pal || kind].length) | 0] });
     const conifer = Math.min(.96, z * .92);   /* share of evergreens: a mixed band, then mostly fir and pine, birch the last broadleaf */
-    if (h2 < conifer) return reliefAt(x, y) > STORY_RIDGE - .08 || hash(k, m, 36) < .45 ? pick("pine") : pick("hemlock");   /* pine on the ridges, fir-like hemlock in the folds */
+    /* pine's ground is sand and old fields low down, and hemlock stops by about 2,400 ft: from there spruce and fir (drawn as one) take the thin rocky ground */
+    if (h2 < conifer || base.kind === "pine" || base.kind === "hemlock") return hash(k, m, 37) < z / .75 ? pick("spruce") : reliefAt(x, y) > STORY_RIDGE - .08 || hash(k, m, 36) < .45 ? pick("pine") : pick("hemlock");   /* pine on the ridges, hemlock in the folds */
     if (base.kind === "willow" && z > .5) return pick("birch");
     if (z > .8 && base.kind !== "birch") return pick("birch");
     return base;
@@ -102,13 +103,16 @@ export function makeStory(land, close = null) {
     beechS(c, px, py, k, col) { TREE.beech(c, px, py, k * .72, col); },
     birch(c, px, py, k, col) { const W = 6.6 * k, H = 10 * k; foot(c, px, py, W); c.fillStyle = "#e8e4d2"; c.strokeStyle = INKT; c.lineWidth = .8 * LW; c.beginPath(); c.rect(px - 1.1 * k, py - 15 * k, 2.2 * k, 15 * k); c.fill(); c.stroke(); c.lineWidth = .7 * LW; c.beginPath(); [3, 6, 9.5, 12].forEach(a => { c.moveTo(px - k, py - a * k); c.lineTo(px + .5 * k, py - a * k); }); c.stroke(); lobes(c, px, py - 20 * k, W, H, col, 4, sd(.019, .003)); },
     hemlock(c, px, py, k, col) { const H = 33 * k, W = 10.5 * k; foot(c, px, py, W); trunk(c, px, py, 1.9 * k, 5 * k); c.strokeStyle = INKT; c.lineWidth = 1.1 * LW; for (let i = 0; i < 4; i++) { const top = py - H + i * H * .2, base = py - H * .52 + i * H * .16, w = W * (.5 + i * .2); c.fillStyle = i % 2 ? shadeCol(col, 10) : col; c.beginPath(); c.moveTo(px, top); c.quadraticCurveTo(px + w * .45, base - (base - top) * .25, px + w, base); c.quadraticCurveTo(px, base - H * .04, px - w, base); c.quadraticCurveTo(px - w * .45, base - (base - top) * .25, px, top); c.closePath(); c.fill(); c.stroke(); } },
+    spruce(c, px, py, k, col) { const H = 38 * k, W = 7.2 * k; foot(c, px, py, W); trunk(c, px, py, 1.5 * k, 4 * k); c.strokeStyle = INKT; c.lineWidth = 1.1 * LW; c.fillStyle = col; c.beginPath(); c.moveTo(px, py - H);
+      for (const q of [1, -1]) { const steps = [0, 1, 2, 3, 4]; for (const i of q > 0 ? steps : steps.reverse()) { const y = py - H + (i + 1) * H * .18, w = W * (.3 + i * .175), inn = W * (.12 + i * .13); if (q > 0) { c.lineTo(px + w, y); if (i < 4) c.lineTo(px + inn, y - H * .025); } else { if (i < 4) c.lineTo(px - inn, y - H * .025); c.lineTo(px - w, y); } } }
+      c.closePath(); c.fill(); c.stroke(); c.fillStyle = shadeCol(col, 20); c.beginPath(); c.moveTo(px - k * .4, py - H * .93); c.lineTo(px - W * .62, py - H * .2); c.lineTo(px - W * .2, py - H * .24); c.closePath(); c.fill(); },
     pine(c, px, py, k, col) { const W = 10 * k; foot(c, px, py, W * .8); c.fillStyle = "#6b4427"; c.strokeStyle = INKT; c.lineWidth = .8 * LW; c.beginPath(); c.moveTo(px - 1.7 * k, py); c.lineTo(px - .8 * k, py - 24 * k); c.lineTo(px + .8 * k, py - 24 * k); c.lineTo(px + 1.7 * k, py); c.closePath(); c.fill(); c.stroke();
       [[0, -13, 1, .42], [.6, -19.5, .76, .42], [-.4, -25, .5, .42]].forEach(([dx, dy, a, b]) => { c.fillStyle = col; c.strokeStyle = INKT; c.lineWidth = 1.1 * LW; c.beginPath(); c.ellipse(px + dx * k, py + dy * k, W * a, W * b, 0, 0, 6.3); c.fill(); c.stroke(); c.fillStyle = shadeCol(col, 18); c.beginPath(); c.ellipse(px + (dx - 1.2) * k, py + (dy - 1) * k, W * a * .55, W * b * .42, 0, 0, 6.3); c.fill(); }); },
     willow(c, px, py, k, col) { const W = 10.5 * k, H = 6.2 * k, cy = py - 15 * k; foot(c, px, py, W); trunk(c, px, py, 1.9 * k, 13 * k); const st = [[-1, .55], [-.72, .95], [-.42, .72], [-.14, 1.05], [.16, .78], [.45, 1], [.74, .7], [1, .5]];
       const hang = (w, sty) => { c.strokeStyle = sty; c.lineWidth = w; c.beginPath(); st.forEach(([a, l]) => { const X = px + a * W; c.moveTo(X, cy - H * .1); c.quadraticCurveTo(X + a * 1.6 * k, cy + H * .9 * l, X + a * .8 * k, cy + H * 2 * l); }); c.stroke(); };
       hang(3.5 * k, INKT); hang(2.5 * k, shadeCol(col, -16)); lobes(c, px, cy - H * .15, W * .92, H, col, 5, sd(.021, .004)); } };
   /* half width and height of each tree as drawn, to keep it off lines and numbers */
-  const SIZE = { oak: [15, 32], oakS: [11, 23], dark: [18, 37], beech: [12, 42], beechS: [9, 30], birch: [7, 30], hemlock: [10, 33], pine: [10, 29], willow: [11, 22] };
+  const SIZE = { oak: [15, 32], oakS: [11, 23], dark: [18, 37], beech: [12, 42], beechS: [9, 30], birch: [7, 30], hemlock: [10, 33], pine: [10, 29], spruce: [8, 38], willow: [11, 22] };
   function scrub(c, px, py, k, col) { c.strokeStyle = INKT; c.lineWidth = .8 * LW; c.fillStyle = col; [[-3, 0, 2.8], [2.6, .6, 3.1], [0, -2, 3.1]].forEach(p => { c.beginPath(); c.arc(px + p[0] * k, py + p[1] * k, p[2] * k, 0, 6.3); c.fill(); c.stroke(); }); }
   function reeds(c, px, py, k) { c.strokeStyle = "#3f5236"; c.lineWidth = 1.1 * LW; c.beginPath(); c.moveTo(px - 3 * k, py); c.lineTo(px - 4 * k, py - 5 * k); c.moveTo(px, py); c.lineTo(px, py - 7 * k); c.moveTo(px + 3 * k, py); c.lineTo(px + 4 * k, py - 5 * k); c.stroke(); }
   function understory(c, wx, wy, t, px, py, r3, r4, K) {

@@ -21,9 +21,9 @@ const tbl = (x, y) => { const i = Math.floor(x), j = Math.floor(y), u = x - i, v
    from trunkOf). */
 const SPECIES = {
   oak: [15, 21, 1.6], oakS: [10, 14, 1.0], dark: [20, 27, 2.4], beech: [13, 18, 1.3], beechS: [9, 12, .9],
-  birch: [7, 10, .6], hemlock: [9, 13, 1.1], pine: [8, 11, .9], willow: [12, 16, 1.2]
+  birch: [7, 10, .6], hemlock: [9, 13, 1.1], pine: [8, 11, .9], spruce: [6, 9, .8], willow: [12, 16, 1.2]
 };
-const PAL = { oak: ["#616531", "#717436", "#535a2d", "#6a6e33"], old: ["#3c4324", "#474e2d", "#303623"], beech: ["#94993f", "#838a41", "#a8ad48"], birch: ["#b0b54e", "#a8ad48", "#bdbf5a"], hemlock: ["#2f4232", "#36493a", "#2a3b2e"], pine: ["#465a2e", "#506433", "#3e5230"], willow: ["#8d9a58", "#7c8e55", "#9aa562"] };
+const PAL = { oak: ["#616531", "#717436", "#535a2d", "#6a6e33"], old: ["#3c4324", "#474e2d", "#303623"], beech: ["#94993f", "#838a41", "#a8ad48"], birch: ["#b0b54e", "#a8ad48", "#bdbf5a"], hemlock: ["#2f4232", "#36493a", "#2a3b2e"], pine: ["#465a2e", "#506433", "#3e5230"], spruce: ["#2c4236", "#365043", "#273b31"], willow: ["#8d9a58", "#7c8e55", "#9aa562"] };
 
 /** Read the land for an encounter map and lay out every feature. Pure data; drawing is separate. */
 /* Tuning sliders, each -1..1 with 0 meaning "the land as it is": trees (cover), brush (undergrowth), rocks, water (width),
@@ -48,7 +48,7 @@ const springAt = (f, w, early = 0) => { const a = (97 + lift(w) * .0082) * DAY -
 const leafAt = ({ f, w }, j = 0) => { const a = (270 - lift(w) * .006) * DAY + j * .17; return springAt(f, w, j * .17) * (1 - sm(a, a + 22 * DAY, f)); };
 const autAt = ({ f, w }, j = 0) => { const a = (245 - lift(w) * .006) * DAY + j * .17; return sm(a, a + 24 * DAY, f) * (1 - sm(.85, .98, f)); };   /* the litter's colour is gone by the coldest day */
 export const SUMMER = { f: .5, w: 1, T: 1.2, rising: false, leaf: 1, autumn: 0, snow: 0, fresh: 0, dormant: 0 };
-const EVERGREEN = new Set(["pine", "hemlock"]), OPEN_FEATS = ["clearing", "camp", "stones", "ruins", "cave", "outcrop", "lake", "pond"], BUILT = ["camp", "stones", "ruins", "cave", "outcrop", "fallen"];
+const EVERGREEN = new Set(["pine", "hemlock", "spruce"]), OPEN_FEATS = ["clearing", "camp", "stones", "ruins", "cave", "outcrop", "lake", "pond"], BUILT = ["camp", "stones", "ruins", "cave", "outcrop", "fallen"];
 /* ---------- placed features, from plain-language notes ----------
    "a pond in the north-east, a stand of dead trees, and a cave entrance on the west side". Each part is matched to a known
    feature and an optional place on the map; anything not recognised is returned so it can be passed to Claude. */
@@ -388,7 +388,7 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
   const forest = t => t === T.woods || t === T.old, clearOf = (u, v, ft) => waterAt(u, v) < -ft / 6 && roadAt(u, v) > 6 + ft;
   /* what grows at a point: on the sheet's drawn tree line, and on the ground itself (null where the land names no tree) */
   const edgeSpecies = (wx, wy, r4, t) => (t === T.snow || t === T.crag || t === T.bad ? null : story.speciesAt(wx, wy, T.woods))
-    ?? (r4 < .7 ? { kind: "pine", col: PAL.pine[(r4 * 4 | 0) % 3] } : { kind: "hemlock", col: PAL.hemlock[(r4 * 7 | 0) % 3] });   /* the high tree line is evergreen */
+    ?? { kind: "spruce", col: PAL.spruce[(r4 * 7 | 0) % 3] };   /* the high tree line is evergreen */
   const speciesHere = (wx, wy, t) => { let sp = story.speciesAt(wx, wy, t); for (let k = 1; !sp && forest(t) && k < 6; k++) sp = story.speciesAt(wx + k * .004, wy - k * .003, t); return sp; };
   const treeChance = t => t === T.old ? .72 : t === T.woods ? .78 : t === T.damp ? .5 : t === T.rough ? .035 : t === T.hills ? .05 : t === T.fields ? .006 : 0;
   /* a strip of trees, mostly willow, stands along running water in open country too */
@@ -913,7 +913,7 @@ export function drawEncounter(plan, pxSq = 100, layers = "all") {
     for (const t of trees) {
       const x = t.u * ppf, y = t.v * ppf, R = t.R * ppf, col = hex(t.col);
       if (t.dead) { realDeadTree(c, x, y, R, t.seed, ppf, "dead", sea.snow); continue; }
-      if (t.kind === "pine" || t.kind === "hemlock") { realConifer(c, x, y, R, col, t.seed, ppf); if (sea.snow > .15) snowDust(c, x, y, R, t.seed, sea.snow); }
+      if (EVERGREEN.has(t.kind)) { realConifer(c, x, y, R, col, t.seed, ppf); if (sea.snow > .15) snowDust(c, x, y, R, t.seed, sea.snow); }
       else { realCanopy(c, x, y, R, col, t.seed, ppf, 1, t.kind, { leaf: t.leaf ?? 1, aut: t.aut ?? 0, hue: t.hue ?? 0, fresh: plan.season?.fresh ?? 0, snow: sea.snow }); }
     }
   }
