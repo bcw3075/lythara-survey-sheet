@@ -727,8 +727,9 @@ function settle(app, want = app.position) {
   if (spot.left !== app.position.left || spot.top !== app.position.top) app.setPosition(spot);
   return { left: app.position.left, top: app.position.top };
 }
-/* what the module's questions share: the look (its main button is `MAIN`), and the free spot. render: once it is on the screen */
-const MAIN = "lss-main", asks = (...classes) => ({ classes: ["lss-ask", ...classes], render: (ev, dialog) => { if (!dialog.lssSettled) { dialog.lssSettled = true; settle(dialog); } } });
+/* what the module's questions share: the look (its main button is `MAIN`), and the free spot. Foundry says a question is drawn before it has put it in
+   the middle of the screen, so its place is looked at a moment later */
+const MAIN = "lss-main", asks = (...classes) => ({ classes: ["lss-ask", ...classes], render: (ev, dialog) => { if (!dialog.lssSettled) { dialog.lssSettled = true; setTimeout(() => { if (dialog.rendered && Number.isFinite(dialog.position.left) && Number.isFinite(dialog.position.top)) settle(dialog); }, 0); } } });
 class PlacedWindow extends foundry.applications.api.ApplicationV2 {
   /* PLACE: the setting that keeps its place. FIRST: where it opens until it has been moved; what it leaves out is the middle of the screen */
   static PLACE = ""; static FIRST = {};
@@ -1264,7 +1265,7 @@ Hooks.on("updateScene", (scene, changed) => { if (("width" in changed || "height
 /* The map key: what the colours and lines on a sheet mean. Anyone can open it, and it says nothing about what is where. */
 class KeyPanel extends PlacedWindow {
   static DEFAULT_OPTIONS = { id: "lss-key", classes: ["lss-key"], window: { title: "Map key", icon: "fa-solid fa-list-ul", contentClasses: ["standard-form"] }, position: { width: 460, height: "auto" } };
-  static PLACE = KEY_POS; static FIRST = { left: 120, top: 80 };   /* beside the left-hand bar: a key is read next to the map, and the Survey Sheet window opens in the middle */
+  static PLACE = KEY_POS; static FIRST = { left: 90, top: 80 };   /* beside the left-hand bar: a key is read next to the map, and the Survey Sheet window opens in the middle */
   async _renderHTML() {
     const el = document.createElement("div"), part = (title, list, draw) => {
       const h = document.createElement("h4"), ul = document.createElement("ul"); h.textContent = title;
