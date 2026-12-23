@@ -5,7 +5,7 @@ export const fire=Hooks.callAll;
 let id=0;const rid=()=>"id"+(++id);export const tick=(ms=1)=>new Promise(r=>setTimeout(r,ms));export const log=[];
 const clone=o=>o==null?o:JSON.parse(JSON.stringify(o));
 const merge=(a,b)=>{for(const k in b){if(b[k]&&typeof b[k]==="object"&&!Array.isArray(b[k])&&a[k]&&typeof a[k]==="object")merge(a[k],b[k]);else a[k]=b[k]}return a};
-class Coll extends Array{get contents(){return [...this]}get(i){return this.find(d=>d.id===i)}static get[Symbol.species](){return Array}}
+class Coll extends Array{get contents(){return [...this]}get(i){return this.find(d=>d.id===i)}has(i){return !!this.get(i)}static get[Symbol.species](){return Array}}
 class Doc{constructor(type,parent,data){Object.assign(this,clone(data));this.id=this._id=data._id??rid();this.type_=type;this.parent=parent;this.flags??={};this._source=this;this.width??=1;this.height??=1}
  getFlag(s,k){return this.flags[s]?.[k]}
  toObject(){const{parent,type_,id,_source,...d}=this;return clone(d)}

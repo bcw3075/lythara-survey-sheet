@@ -9,6 +9,7 @@ Renders `scripts/encounter.mjs` in headless Chromium (Playwright), outside Found
 - `node land.mjs` checks `readLand` on the same spots; `node sheet.mjs` records how both sheets are drawn: nothing grows on a line or number, no number is cut, and a sheet's edge beside a number changes no plant.
 - `node flow.mjs` checks the small streams on a made-up world (no data needed): downhill to the sea, the same in every frame, joined to the GM's creek, unmoved by Extend.
 - `node unit.mjs [part of a name]`, `node party.mjs` and `node explore.js` need none of that data: `world.mjs` is a made-up world and `standin.mjs` a small stand-in for Foundry. The stand-in proves this module's logic, not Foundry's behaviour.
+- `node sheets.mjs` draws sheets and uses the window in Chromium on that stand-in (`sheets-page.mjs`, the checks in `sheets-tests.mjs`): pins dragged meanwhile, sheets that fail, refused uploads, no memory. `REPO=<folder>` runs it on another copy, to see a check fail on an older version.
 - `python3 contact.py seasons 0.02,0.55` and `python3 contact.py slider rocks` build contact sheets in `out/`.
 
 Look at every contact sheet scaled down and a close crop before calling a visual change done.

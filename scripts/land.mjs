@@ -53,6 +53,7 @@ export function meander(pts, rough, depth, seed) {
 }
 const LINE_STYLE = { creek: [.2, 6], river: [.12, 6], road: [.06, 4], track: [.1, 4] };
 export function lineCourse(line, seed) { if (line.auto) return line.pts;   /* a small stream (flow.mjs) is finished as it comes */
+  if (!line.pts?.length) return [];
   const [rough, depth] = LINE_STYLE[line.kind] ?? LINE_STYLE.track; return meander(line.pts, rough, depth, (seed | 0) + strHash(line.id)); }
 
 /* Paint is kept world-wide and sparse: "j:i*len*v,i*len*v;j:..." where i, j are lattice cells and v a terrain code. */
@@ -71,6 +72,16 @@ export function encodePaint(rows) {
   const out = [];
   for (const j of [...rows.keys()].sort((a, b) => a - b)) { const list = rows.get(j); if (list.length) out.push(j + ":" + list.map(r => r.join("*")).join(",")); }
   return out.join(";");
+}
+/** Cuts a small stream's course where it runs under water the GM painted, for drawing it: the pieces outside. rows: from decodePaint. */
+export function outsidePaint(course, rows) {
+  if (!rows.size) return [course];
+  const under = p => { const i = Math.floor(p.x / CELL); return !!rows.get(Math.floor(p.y / CELL))?.some(([a, n, v]) => v === T.water && i >= a && i < a + n); };
+  /* the last spot outside, between a point outside and one under */
+  const shore = (a, b) => { let t = 0, z = 1; for (let k = 0; k < 6; k++) { const m = (t + z) / 2; if (under({ x: a.x + (b.x - a.x) * m, y: a.y + (b.y - a.y) * m })) z = m; else t = m; } return { ...a, x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }; };
+  const parts = []; let part = null, was = null;
+  for (const p of course) { if (under(p)) { if (part) part.push(shore(was, p)); part = null; } else { if (!part) parts.push(part = was ? [shore(p, was)] : []); part.push(p); } was = p; }
+  return parts.filter(q => q.length > 1);
 }
 /** Set one lattice cell in a sparse paint map (v = -1 clears it). */
 export function paintSet(rows, i, j, v) {
@@ -122,7 +133,7 @@ export function heightCourse(course) {
     Returns, for each, { h (null outside), cut }: cut is how far the stream lies under the ground its course crosses. */
 const FALL = 1.5, MEET = .3;
 export function streamProfiles(list) {
-  const S = list.map(({ course, ground, inside = () => true }) => { const c = heightCourse(course);
+  const S = list.map(({ course, ground, inside = () => true }) => { const c = course.length ? heightCourse(course) : [];
     const at = c.map(p => inside(p) ? ground(p.x, p.y) : null), raw = at.map(g => g && g.e), lake = at.map(g => !!g && g.fw > .5);
     const h = c.map((p, i) => { if (raw[i] == null) return null; let v = raw[i];
       for (let k = 0; k < 8; k++) { const q = { x: p.x + .3 * Math.cos(k * Math.PI / 4), y: p.y + .3 * Math.sin(k * Math.PI / 4) }; if (inside(q)) v = Math.min(v, ground(q.x, q.y).e); } return v; });

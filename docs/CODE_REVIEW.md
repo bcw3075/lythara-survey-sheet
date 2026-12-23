@@ -356,6 +356,20 @@ Found by running the generator over many spots and the party, pin and gate code 
 
 - **SS-45** (0.17.1): without Simple Calendar the hour counted from midnight, not from PF2e's `worldCreatedOn`, so darkness could disagree with the World Clock on screen.
 
+A bug check of everything since 0.19.0 (2026-12-22): two fresh reviewers, then a third on the fixes alone. All fixed in 0.24.0, each with a test that fails on 0.23.0 unless it says otherwise.
+- **SS-46**: a pin dragged while its sheet was being drawn jumped back, or was missing from a neighbouring sheet. The pins are now read when they are placed, and a dragged pin's own sheet is set right too.
+- **SS-47**: one sheet that failed, or was deleted meanwhile, stopped "Redraw all sheets" and "Apply to map" for the rest. Now the rest are drawn and the window names the one that failed, with the reason.
+- **SS-48**: the lines were traced again on every step of a pan, on every page; now only for a zoom or a change. The same change makes a player's page show a sheet's new streams at once.
+- **SS-49**: when the streams' picture couldn't be saved nobody was told; when the streams couldn't be worked out (no memory) no map could be made at all. Now the GM is told, and maps are drawn without streams until it works.
+- **SS-50**: the world origin could be set on the wrong map if another was opened while the question stood.
+- **SS-51**: "Copy current sheet" claimed success, or showed the browser's own error, where copying isn't allowed.
+- **SS-52**: the hex tool's instructions weren't repeated on the World Map if it was first picked up on a sheet.
+- **SS-53**: small streams pasted in as lines became the GM's creeks.
+- **SS-54**: the streams' key counted a village's mile from another corner than the stream maker, so a move could go unnoticed.
+- **SS-55**: a deleted creek's heights never left a sheet (Foundry merges objects), and a creek elsewhere in the world was exported without heights, which made the companion page work them all out again.
+- **SS-56**, encounter maps: a stream ran on through the creek it joined and left a round pool on the far bank; a creek that ended on land had a dry gap before its stream; a lake painted over a stream kept a channel, open in winter; streams on the lower half of a creek drawn in two lines were too small.
+- **SS-57**: a line with no points, or an encounter map with no place or size, failed in odd ways (only damaged data gets there).
+
 - **From the cartography study** (0.18.0, 2026-12-22): fallen logs were never drawn; one contour line had two weights at 2,500 and 5,000 ft; high woods turned to autumn the day after midsummer and leaves came out in mid-April; the creek climbed as much as 77 ft; snow was drawn white in summer at any height; the snowline and the conifer band fell north at the wrong rates. Two independent reviews of the change found 21 things, all fixed before release except one: an encounter map in spring or autumn takes how much snow lies on open ground from the height at its middle, so extending it on a steep slope can change that a little.
 
 Open from the same check: an Extend that fails after its pictures are uploaded can leave the map half changed (rare).

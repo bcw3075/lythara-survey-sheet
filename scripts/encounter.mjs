@@ -133,7 +133,8 @@ const tuneOf = t => Object.fromEntries(TUNE_KEYS.map(k => [k, Math.max(-1, Math.
 /* a chance p pushed up toward 1 or down toward 0 by a slider; open ground gains a little cover too when pushed up */
 const nudge = (p, k, open = 0) => k >= 0 ? Math.min(1, p + (1 - p) * k * .85 + open * k) : p * (1 + k);
 export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFrac, features, cover }) {
-  tune = tuneOf(tune);
+  if (![cx, cy, cols, rows].every(Number.isFinite)) throw new Error("An encounter map needs a place and a size.");
+  tune = tuneOf(tune); cols = Math.max(1, Math.round(cols)); rows = Math.max(1, Math.round(rows));
   const Wft = cols * SQ_FT, Hft = rows * SQ_FT, wmi = Wft / FT_PER_MI, hmi = Hft / FT_PER_MI;
   const x0 = cx - wmi / 2, y1 = cy + hmi / 2;
   /* land a mile around the map, so edges and lines have context */
@@ -217,9 +218,20 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
     const bend = (x, y, k) => (fbm(x * FT_PER_MI / 330, y * FT_PER_MI / 330, 3, s + k) - .5) * 110;
     let out = null;
     for (let i = 1; i < C.length; i++) { if (!near(P[i - 1], P[i])) { out = null; continue; } if (!out) all.push(out = []); const a = C[i - 1], b = C[i], o = C[i - 2] ?? a, z = C[i + 1] ?? b, n = Math.max(1, Math.round(Math.hypot(b.x - a.x, b.y - a.y) * FT_PER_MI / 45));
-      for (let q = out.length ? 1 : 0; q <= n; q++) { const t = q / n, m = k => a[k] + (b[k] - a[k]) * t, bow = k => a[k] + .5 * t * (b[k] - o[k] + t * (2 * o[k] - 5 * a[k] + 4 * b[k] - z[k] + t * (3 * (a[k] - b[k]) + z[k] - o[k]))), x = bow("x"), y = bow("y"), p = L(x, y); out.push({ u: p.u + bend(x, y, 951), v: p.v + bend(x, y, 953), hw: streamFt(m("run")) / 2, turn: m("turn"), last: i === C.length - 1 && q === n }); } }
-    const e = all[all.length - 1]?.at(-1); if (l.joins && e?.last) { let best = null; for (const o of others) if (!o.auto && o.sized || o.kind === "river") for (const p of o.pts) { const d = Math.hypot(p.u - e.u, p.v - e.v); if (!best || d < best.d) best = { d, p }; }
-      if (best && best.d < 300) all[all.length - 1].push({ ...e, u: best.p.u, v: best.p.v }); }
+      for (let q = out.length ? 1 : 0; q <= n; q++) { const t = q / n, m = k => a[k] + (b[k] - a[k]) * t, bow = k => a[k] + .5 * t * (b[k] - o[k] + t * (2 * o[k] - 5 * a[k] + 4 * b[k] - z[k] + t * (3 * (a[k] - b[k]) + z[k] - o[k]))), x = bow("x"), y = bow("y"), p = L(x, y); out.push({ u: p.u + bend(x, y, 951), v: p.v + bend(x, y, 953), hw: streamFt(m("run")) / 2, turn: m("turn"), first: i === 1 && !q, last: i === C.length - 1 && q === n }); } }
+    const own = others.filter(o => !o.auto && (o.sized || o.kind === "river")), to = (a, b) => Math.hypot(a.u - b.u, a.v - b.v);
+    const nearest = e => { let best = null; for (const o of own) for (let n = 1; n < o.pts.length; n++) { const p = o.pts[n - 1], q = o.pts[n], du = q.u - p.u, dv = q.v - p.v, t = Math.max(0, Math.min(1, ((e.u - p.u) * du + (e.v - p.v) * dv) / (du * du + dv * dv || 1))), at = { u: p.u + du * t, v: p.v + dv * t }, d = to(at, e); if (!best || d < best.d) best = { d, p: at }; } return best; };
+    /* it stops where it first meets that creek, and never comes out on the far bank */
+    const last = all[all.length - 1], e = last?.at(-1); if (l.joins && e?.last) {
+      const side = (p, q, a) => (q.u - p.u) * (a.v - p.v) - (q.v - p.v) * (a.u - p.u); let meets = null;
+      for (let i = 1; i < last.length && !meets; i++) { const a = last[i - 1], b = last[i]; if (to(b, e) > 400) continue;
+        for (const o of own) for (let n = 1; n < o.pts.length; n++) { const p = o.pts[n - 1], q = o.pts[n], s1 = side(p, q, a), s2 = side(p, q, b); if (s1 * s2 > 0 || s1 === s2 || side(a, b, p) * side(a, b, q) > 0) continue; const t = s1 / (s1 - s2); if (!meets || t < meets.t) meets = { t, i, a, b }; } }
+      if (meets) last.splice(meets.i, last.length, { ...meets.b, u: meets.a.u + (meets.b.u - meets.a.u) * meets.t, v: meets.a.v + (meets.b.v - meets.a.v) * meets.t });
+      else { const best = nearest(e); if (best && best.d < 300) last.push({ ...e, u: best.p.u, v: best.p.v }); } }
+    /* one that carries a creek on starts at that creek's last point, which has bends of its own here too, or where it left the creek's course */
+    const first = all[0]?.[0]; if (first?.first && l.carries) { let best = null; for (const o of own) for (const p of o.tips ?? []) { const d = to(p, first); if (!best || d < best.d) best = { d, p }; }
+      if (!best || best.d >= 300) best = nearest(first);
+      if (best && best.d < 300 && best.d > .1) all[0].unshift({ ...first, u: best.p.u, v: best.p.v }); }
     return all.filter(q => q.length > 1);
   }
   /* lines that pass near the map, bent a little more at close range */
@@ -234,10 +246,11 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
     let fine = meander(l.course, road_ ? .015 : .03, 3, s + 900 + l.id.length).map(p => L(p.x, p.y));
     /* round the corners (Chaikin, twice), only on the stretch within ~1,400 ft: no new bends, so the creek stays where the sheet draws it */
     const nearSeg = (a, i, m) => (i > 0 && segBoxDist(a[i - 1], a[i], -m, -m, Wft + m, Hft + m) <= 0) || (i < a.length - 1 && segBoxDist(a[i], a[i + 1], -m, -m, Wft + m, Hft + m) <= 0);
+    const tips = [fine[0], fine[fine.length - 1]];
     fine = fine.filter((p, i, a) => nearSeg(a, i, 1400));
     if (!road_) for (let k = 0; k < 2 && fine.length > 2; k++) { const n = [fine[0]]; for (let i = 1; i < fine.length; i++) { const a = fine[i - 1], c = fine[i]; n.push({ u: a.u * .75 + c.u * .25, v: a.v * .75 + c.v * .25 }, { u: a.u * .25 + c.u * .75, v: a.v * .25 + c.v * .75 }); } n.push(fine[fine.length - 1]); fine = n; }
     const pts_ = fine.filter((p, i, a) => nearSeg(a, i, 1000)); if (l.kind === "creek") creekSize(l, pts_);
-    lines.push({ id: l.id, kind: l.kind, pts: pts_, sized: l.kind === "creek" });
+    lines.push({ id: l.id, kind: l.kind, pts: pts_, tips, sized: l.kind === "creek" });
   }
   /* placed features: world miles and feet, so they stay put when the map grows */
   const FT = (features ?? []).map((f, i) => { const p = L(f.x, f.y), def = FEATURES[f.kind] ?? { r: 20 }; return { ...f, i, u: p.u, v: p.v, r: (f.r ?? def.r) * (f.size ?? 1) }; });
@@ -284,7 +297,7 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
       const loop = Math.sin(turn) * amp * size + (fbm(al / (wave * .3) + ph, 9.1, 2, s + 743 + f.i) - .5) * amp * .8;   /* loops of wandering size and spacing */
       const o = low[k + K] + loop; pts.push({ u: f.u + ca * al - sa * o, v: f.v + sa * al + ca * o }); }
     return pts; }
-  const water = lines.filter(l => l.kind === "creek" || l.kind === "river"), roads = lines.filter(l => l.kind === "road" || l.kind === "track");
+  const water = lines.filter(l => l.kind === "creek" || l.kind === "river"), hasSmall = water.some(l => l.auto), roads = lines.filter(l => l.kind === "road" || l.kind === "track");
   const wMul = 2 ** tune.water, halfWidth = (l, u, v) => { const n = fbm((x0 * FT_PER_MI + u) / 55, (y1 * FT_PER_MI - v) / 55, 3, s + 333); return (l.kind === "river" ? 14 + 10 * n : 2.5 + 6 * n * n) * (l.w ?? 1) * wMul; };
   /* a river is not one width (Rhea, 2026-11-12): along its length it swells into pools and pinches to shallow runs (a 200-ft swell), and at a bend
      its deep line moves to the outside bank, which drops steeply, while the inside shelves gently into a shallow bar. Each river line carries
@@ -331,13 +344,15 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
     const s0 = (owShare(i, j) * (1 - a) + owShare(i + 1, j) * a) * (1 - b) + (owShare(i, j + 1) * (1 - a) + owShare(i + 1, j + 1) * a) * b; return s0 <= -.549 ? -1 : s0; }
   /* water that freezes when snow lies: a pond or lake from the notes, a swamp's pools, and the land's own lakes. Creeks and rivers keep
      moving, and the sea is salt: open water less than a mile from the survey's ocean counts as sea. */
-  const runAt = (u, v) => { let w = -1; const [a, b] = wob(u, v, 9, 70, 351); for (const l of water) w = Math.max(w, l.kind === "river" ? riverAt(l, a, b) : l.sized ? creekAt(l, a, b) : 1 - lineDist(l, a, b) / halfWidth(l, u, v)); return w; };
-  function stillAt(u, v) { if (inF(["lake", "pond"], u, v)) return true; if (runAt(u, v) > 0) return false; const w = W(u, v); if (terrainAt(w.x, w.y) === T.damp) return true;
-    return openWater(u, v) > 0 && (slice.seaAt?.(w.x, w.y) ?? 60) >= 1; }
+  const runAt = (u, v, auto = false) => { let w = -1; if (auto && !hasSmall) return w; const [a, b] = wob(u, v, 9, 70, 351); for (const l of water) if (!!l.auto === auto) w = Math.max(w, l.kind === "river" ? riverAt(l, a, b) : l.sized ? creekAt(l, a, b) : 1 - lineDist(l, a, b) / halfWidth(l, u, v)); return w; };
+  function stillAt(u, v) { if (inF(["lake", "pond"], u, v)) return true; const open = openWater(u, v); if (runAt(u, v) > 0 || (open < .25 && runAt(u, v, true) > 0)) return false; const w = W(u, v); if (terrainAt(w.x, w.y) === T.damp) return true;
+    return open > 0 && (slice.seaAt?.(w.x, w.y) ?? 60) >= 1; }
   /* water depth signal: <0 dry; 0..1 shallow edge to channel */
-  function waterAt(u, v) { let w = runAt(u, v);
+  function waterAt(u, v) { let w = runAt(u, v); const open = openWater(u, v), small = runAt(u, v, true);
+    /* a small stream loses its bed in open water: a lake the GM painted over one shows no channel */
+    if (small > w) w = Math.max(w, open > 0 ? small + (Math.min(small, open) - small) * Math.min(1, open / .25) : small);
     for (const f of FT) if (f.kind === "lake" || f.kind === "pond") w = Math.max(w, (1 - fdist(f, u, v)) * (f.kind === "lake" ? 1.3 : .95) * Math.max(.4, f.size ?? 1) ** .3);
-    w = Math.max(w, openWater(u, v));
+    w = Math.max(w, open);
     /* damp ground holds standing water in its hollows: a few small pools as the land is, many and wide with Water turned up, none turned down */
     if (w < .9 && tune.water > -1) { const gx = x0 * FT_PER_MI + u, gy = y1 * FT_PER_MI - v, wp = W(u, v);
       if (terrainAt(wp.x, wp.y) === T.damp) { const n = tbl(gx * .5 + 13, gy * .5 + 91) * .8 + tbl(gx * 1.9 + 3, gy * 1.9 + 7) * .2, th = .77 - tune.water * .12;

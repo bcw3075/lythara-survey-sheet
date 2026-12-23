@@ -7,7 +7,7 @@
 import { fbm, groundReader, hash, heightCourse, isStream, lineCourse, ss } from "./land.mjs";
 import { makeSliceReader } from "./survey.mjs";
 
-export const FLOW_FILE = "world-streams.png", FLOW_VERSION = 1;
+export const FLOW_FILE = "world-streams.png", FLOW_VERSION = 2;
 const START = 10;                      /* square miles that make a stream worth drawing: small ones about two miles apart */
 const DX = [1, -1, 0, 0, 1, 1, -1, -1], DY = [0, 0, 1, -1, 1, -1, 1, -1], LEN = DX.map((a, d) => Math.hypot(a, DY[d]));
 const END = 8, OWN = 9, SEA = 15;      /* directions 0 to 7 as above; END: runs off the survey; OWN: a creek or river of the GM's lies here */
@@ -34,9 +34,12 @@ function lowSpot(F, k, ground) {
 }
 /* the GM's creeks and rivers, source first: their points with heights, and the miles run at each */
 function ownStreams(lines, seed) {
-  return lines.filter(l => isStream(l) && !l.auto).map(l => { let c = heightCourse(lineCourse(l, seed)), h = l.profile?.h ?? []; const on = h.filter(v => v != null);
+  const own = lines.filter(l => isStream(l) && !l.auto).map(l => { let c = heightCourse(lineCourse(l, seed)), h = l.profile?.h ?? []; const on = h.filter(v => v != null);
     if (on.length > 1 && on[0] < on[on.length - 1]) { c = [...c].reverse(); h = [...h].reverse(); }
     let run = 0; return c.map((p, i) => ({ x: p.x, y: p.y, h: h[i] ?? null, run: run += i ? Math.hypot(p.x - c[i - 1].x, p.y - c[i - 1].y) : 0 })); });
+  /* a creek drawn in two lines carries on from where the upper one ends, as encounter maps read it too (runBefore) */
+  const before = (c, seen = []) => Math.max(0, ...own.filter(o => o !== c && o.length && !seen.includes(o) && Math.hypot(o[o.length - 1].x - c[0].x, o[o.length - 1].y - c[0].y) <= .05).map(o => o[o.length - 1].run + before(o, [...seen, c])));
+  const add = own.map(c => c.length ? before(c) : 0); return own.map((c, n) => add[n] ? c.map(p => ({ ...p, run: p.run + add[n] })) : c);
 }
 function nearestOwn(own, p) {
   let best = null;
@@ -50,7 +53,7 @@ function nearestOwn(own, p) {
 function wandered(p, own, s) { const o = own.length ? nearestOwn(own, p) : null, f = o ? ss(.05, .6, o.d) : 1; if (!f) return p;
   const n = (k, z) => fbm(p.x / z, p.y / z, 2, s + k) - .5; return { ...p, x: p.x + f * (.5 * n(621, .8) + .14 * n(623, .25)), y: p.y + f * (.5 * n(622, .8) + .14 * n(624, .25)) }; }
 /** What the streams depend on: work them out again when this changes. Villages count by the mile they stand in. */
-export const flowKey = (meta, w) => JSON.stringify([FLOW_VERSION, meta.date, meta.origin, w.seed | 0, (w.lines ?? []).map(l => [l.id, l.kind, l.pts]), (w.pins ?? []).filter(p => p.kind === "village").map(p => [Math.floor(p.x), Math.floor(p.y)]).sort((a, b) => a[0] - b[0] || a[1] - b[1])]);
+export const flowKey = (meta, w) => JSON.stringify([FLOW_VERSION, meta.date, meta.origin, w.seed | 0, (w.lines ?? []).map(l => [l.id, l.kind, l.pts]), (w.pins ?? []).filter(p => p.kind === "village").map(p => [Math.floor(p.x + meta.origin.x), Math.floor(meta.origin.y - p.y)]).sort((a, b) => a[0] - b[0] || a[1] - b[1])]);
 
 /** Work out the streams of the whole survey. lines carry their profiles (streamProfiles). rest(share) is awaited now and then, so the
     page stays alive: about 9 million miles take a while. Returns { w, h, origin, dir, area, bed } (area 0 where no stream runs). */
@@ -131,8 +134,8 @@ export async function worldFlow({ survey, origin, seed, lines = [], pins = [] },
   return out;
 }
 
-/** The streams of a box of world miles, as finished lines: { id, kind: "creek", auto: true, pts: [{x, y, h, cut, run, turn}] }, running
-    downhill. h is the water's height and cut how far it lies under the ground, in feet; run is how many miles a creek of that size has run;
+/** The streams of a box of world miles, as finished lines: { id, kind: "creek", auto: true, joins, carries, pts: [{x, y, h, cut, run, turn}] },
+    running downhill. joins: it ends in the GM's water; carries: it starts where a creek of the GM's ends. h is the water's height and cut how far it lies under the ground, in feet; run is how many miles a creek of that size has run;
     turn counts pools and shallows. lines are the GM's own, with their profiles. ground reads the whole survey (worldReader). */
 export function streamsIn(F, box, { ground, seed, lines = [], streamFt = () => 12 }) {
   const { w: W, h: H, origin, dir, area } = F, s = seed | 0, own = ownStreams(lines, s);
@@ -168,11 +171,11 @@ export function streamsIn(F, box, { ground, seed, lines = [], streamFt = () => 1
         const a = spot(k), b = spot(q); for (let n = 0; n < 12 && !pts[pts.length - 1].wet; n++) { const p = pts[pts.length - 1], g = { ...p, x: p.x + .1 * (b.x - a.x), y: p.y + .1 * (b.y - a.y) }; g.wet = wet(g); pts.push(g); } break; }
       if (mainOf(q) !== k) { into(P.C, q, run); break; }
       k = q; }
-    if (carry || (endAt.has(k0) && mainOf(k0) < 0)) for (let i = Math.min(pts.length - 1, 16); i > 0; i--) { const at = crossing(pts[i - 1], pts[i]); if (at) { pts.splice(0, i, { ...pts[i - 1], ...at }); break; } }   /* the way on may lie back over the creek's last bend: start from there */
+    const carries = !!carry || (endAt.has(k0) && mainOf(k0) < 0); if (carries) for (let i = Math.min(pts.length - 1, 16); i > 0; i--) { const at = crossing(pts[i - 1], pts[i]); if (at) { pts.splice(0, i, { ...pts[i - 1], ...at }); break; } }   /* the way on may lie back over the creek's last bend: start from there */
     let part = null, n = 0; const parts = [];
     pts.forEach((p, i) => { if (p.wet && (pts[i - 1]?.wet ?? true) && (pts[i + 1]?.wet ?? true)) { part = null; return; } if (!part) parts.push(part = []); part.push(p); if (p.wet && i && !pts[i - 1].wet) part = pts[i + 1] && !pts[i + 1].wet ? part : null; });
     for (const list of parts) { if (list.length < 2) continue; const ends = joins && list[list.length - 1] === pts[pts.length - 1];
-      found.push({ id: `stream-${k0}${carry ? "-on" : ""}${n++ ? "-" + n : ""}`, kind: "creek", auto: true, joins: ends, pts: list.map(p => ({ x: +p.x.toFixed(5), y: +p.y.toFixed(5), h: +p.h.toFixed(1), cut: +Math.max(0, ground(p.x, p.y).e - p.h).toFixed(1), run: +p.run.toFixed(2), turn: +p.turn.toFixed(2) })) }); } };
+      found.push({ id: `stream-${k0}${carry ? "-on" : ""}${n++ ? "-" + n : ""}`, kind: "creek", auto: true, joins: ends, carries: carries && list[0] === pts[0], pts: list.map(p => ({ x: +p.x.toFixed(5), y: +p.y.toFixed(5), h: +p.h.toFixed(1), cut: +Math.max(0, ground(p.x, p.y).e - p.h).toFixed(1), run: +p.run.toFixed(2), turn: +p.turn.toFixed(2) })) }); } };
   for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const k = j * W + i; if (!area[k] || dir[k] > END) continue; const m = mainOf(k); if (m < 0 || !inside(m)) walk(k); if (m >= 0 && endAt.has(k)) walk(k, endAt.get(k)); }
   return found;
 }

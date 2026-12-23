@@ -19,6 +19,7 @@ export function movedPins(now, pasted) {
   return pasted.map(p => ({ id: p.id, name: at.get(p.id)?.name, miles: at.has(p.id) ? Math.hypot(p.x - at.get(p.id).x, p.y - at.get(p.id).y) : 0 })).filter(p => p.miles > .01).sort((a, b) => b.miles - a.miles);
 }
 export function cleanLines(list) {
+  if (Array.isArray(list)) list = list.filter(l => !l?.auto);   /* the small streams come from the land, never from pasted data */
   if (!Array.isArray(list) || list.length > 200) throw new Error("The line list is missing or too long.");
   return list.map(l => {
     if (typeof l?.id !== "string" || !/^[\w-]{1,60}$/.test(l.id) || !Array.isArray(l.pts) || l.pts.length < 2 || l.pts.length > 400) throw new Error("A line is damaged.");

@@ -63,8 +63,12 @@ Picked hexes plus a 3-mile margin, at 150 px per mile, capped near 16,000 px (We
 - *No frame shows.* A mile's piece (`piece` in `streamsIn`) depends on that mile and its neighbours only, so sheets that overlap and encounter maps agree to the last digit, and Extend moves nothing. Keep it so: no numbering, noise or length that starts at the frame's edge.
 - *In the code* a small stream is a line with `auto: true` whose points are finished (`x, y, h, cut, run, turn`): `lineCourse` hands them back as they are, `profileKey` and the profiles leave them out, and `buildLand` cuts one shared valley for all of them. `run` is the length a stream of that size has, not the distance along the line; widths come from it (`streamFt`, `streamRuns`).
 - Streams are followed through lakes and only then cut to what runs on land; cutting while following once lost whole rivers below a lake (`tools/test/flow.mjs`, the odd worlds).
+- *Close up* (`smallStream`), where every line has bends of its own: a stream that `joins` stops at its first crossing of the GM's creek; one that `carries` a creek on starts at that creek's last point, or on its course. In open water a small stream has no bed (`waterAt`), and sheets don't draw one across a lake the GM painted (`outsidePaint`); the GM's own creeks and rivers keep theirs.
+- *When it goes wrong:* a map is still made without streams if they can't be worked out; the sheet then keeps no `renderKey`, so the next redraw tries again.
 - The record's first pixel holds the key it was worked out for, so a picture from another page or an older world is never taken for this one.
 - A sheet keeps its own streams in `state.streams`, which every page draws from; `exportSheet` sends them as `streams`, apart from the GM's `lines`, and `applySheet` never takes them in.
+
+**Drawing sheets:** `renderSheets` draws several and never stops at one that fails. The picture takes seconds, so nothing read before it is trusted after it: the pins are read again when they are placed, in `pinTurn`. What a flag keeps by id is stored as pairs (`profiles`): Foundry merges objects into a flag, so a removed key would stay. The lines over a sheet are traced only when `linesDrawn` no longer fits (zoom, scene, size) or `redrawLines` is called; anything new they depend on must call it.
 
 **Gates** (`gatesOf` in `rules.mjs`): one stretch of a sheet's edge leads to one sheet, the neighbour sharing the most ground, and no point lies in two gates. Nothing is ever set down inside a gate strip (`clearOfGates`): Foundry would send it on.
 
@@ -149,7 +153,7 @@ Picked hexes plus a 3-mile margin, at 150 px per mile, capped near 16,000 px (We
 
 ## Testing
 - **Local:** `tools/test/` (see its README) renders encounter maps in headless Chromium from sheet exports kept in the git-ignored `tools/test/data/`. Check every terrain, season, and each slider at both ends, at full view and close up. `node tools/test/read.js` checks the map read on every known spot.
-- **With no private data or browser:** `node tools/test/unit.mjs` (notes, Extend, gates, water, placement, on a made-up world) and `node tools/test/party.mjs` (party token, pins, gates, sheets and darkness, on a small stand-in for Foundry). `node tools/test/explore.js` carries exploration round in Chromium.
+- **With no private data or browser:** `node tools/test/unit.mjs` (notes, Extend, gates, water, placement, on a made-up world) and `node tools/test/party.mjs` (party token, pins, gates, sheets and darkness, on a small stand-in for Foundry). `node tools/test/sheets.mjs` draws sheets and presses the window's buttons in Chromium on the same stand-in. `node tools/test/explore.js` carries exploration round in Chromium.
 - **In Foundry, after installing:** use the real buttons and clicks. Check as GM and as a player in a second tab, run an ordinary build as a regression test, and check land parity after land changes.
 
 ## Releasing

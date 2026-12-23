@@ -1,5 +1,5 @@
 import { PPM, renderMap } from "./render.mjs";
-import { CELL, lineCourse, T as TERRAIN, TUNDRA, groundReader, isStream, profileKey, strHash, streamProfiles } from "./land.mjs";
+import { CELL, decodePaint, outsidePaint, lineCourse, T as TERRAIN, TUNDRA, groundReader, isStream, profileKey, strHash, streamProfiles } from "./land.mjs";
 import { classifyImage, surveyToPng, surveyFromPng, surveySlice, makeSliceReader, SURVEY_FILE, SURVEY_VERSION } from "./survey.mjs";
 import { FLOW_FILE, flowFromPng, flowKey, flowToPng, streamsIn, worldFlow, worldReader } from "./flow.mjs";
 import { harvestScene, restoreScene, growExplored, syncExploration, exploredArea } from "./explore.mjs";
@@ -353,23 +353,26 @@ async function worldStreams(w, meta, data) {
       const ch = new MessageChannel();
       try {
         /* a page out of sight is only let run timers once a second, so rest on a message instead */
-        let last = performance.now();
-        const rest = share => { if (performance.now() - last < 40) return; return new Promise(res => { ch.port1.onmessage = () => { last = performance.now(); note?.update?.({ pct: Math.min(.99, share) }); res(); }; ch.port2.postMessage(0); }); };
+        let last = performance.now(), shown = 0;
+        const rest = share => { if (performance.now() - last < 40) return; return new Promise(res => { ch.port1.onmessage = () => { last = performance.now(); const pct = Math.min(.99, Math.floor(share * 100) / 100); if (pct > shown) note?.update?.({ pct: shown = pct }); res(); }; ch.port2.postMessage(0); }); };
         flow = await worldFlow({ survey: data, origin: meta.origin, seed: w.seed | 0, lines: withProfiles(w, meta, data), pins: w.pins }, rest);
         keepFlow(key, flow);
         try { const blob = await flowToPng(flow, key); try { await FP().createDirectory("data", IMAGE_DIR); } catch (e) { /* already there */ }
         const up = blob && await FP().upload("data", IMAGE_DIR, new File([blob], FLOW_FILE, { type: "image/png" }), {}, { notify: false });
-        if (up?.path) await game.settings.set(ID, "streams", { key, path: up.path }); else throw new Error("the upload was refused"); } catch (e) { console.warn(`${ID} | the streams could not be kept, so the next page works them out again`, e); }
+        if (up?.path) await game.settings.set(ID, "streams", { key, path: up.path }); else throw new Error("the upload was refused"); } catch (e) { console.warn(`${ID} | the streams could not be kept, so the next page works them out again`, e); ui.notifications?.warn(`The small streams are worked out, but couldn't be saved (${e.message}). They will be worked out again after the page reloads. Check this user can upload files.`); }
       } finally { ch.port1.close(); note?.update?.({ pct: 1 }); }
     }
     return keepFlow(key, flow);
   })();
   flowJob = { key, run }; try { return await run; } finally { if (flowJob?.run === run) flowJob = null; }
 }
-let readerCache = null;
-/** The lines of a box of world miles as the land is built from them: the GM's own with their heights, and the small streams. */
+let readerCache = null, round = null;   /* round: several sheets drawn in one go; streams that failed for one aren't tried again for the rest */
+/** The lines of a box of world miles as the land is built from them: the GM's own with their heights, and the small streams. A map is still
+    made when the streams can't be: the list is then marked `without`, so a sheet knows to try again the next time it is drawn. */
 async function linesIn(w, meta, data, box) {
-  const own = withProfiles(w, meta, data), flow = await worldStreams(w, meta, data); if (!flow) return own;
+  const own = withProfiles(w, meta, data), without = () => Object.assign([...own], { without: true }); let flow = null; if (round?.noStreams) return without();
+  try { flow = await worldStreams(w, meta, data); } catch (e) { if (round) round.noStreams = true; console.error(`${ID} | streams`, e); ui.notifications?.warn(`The small streams couldn't be worked out, so this map is drawn without them: ${e.message}`); return without(); }
+  if (!flow) return own;
   if (readerCache?.data !== data || readerCache.seed !== w.seed) readerCache = { data, seed: w.seed, ...worldReader(data, meta.origin, w.seed) };
   return [...own, ...streamsIn(flow, { x0: box.x0 - 3, x1: box.x1 + 3, y0: box.y0 - 3, y1: box.y1 + 3 }, { ground: readerCache.ground, seed: w.seed, lines: own, streamFt })];
 }
@@ -378,6 +381,8 @@ const STREAM_ROW = ["x", "y", "h", "cut", "run", "turn"];
 const packStreams = (lines, f) => lines.filter(l => l.auto).flatMap(l => { const near = l.pts.map(p => inFrame(f, p, 2.5)), parts = []; let part = null;
   l.pts.forEach((p, i) => { if (!near[i] && !near[i - 1] && !near[i + 1]) { part = null; return; } if (!part) parts.push(part = { id: l.id + (parts.length ? `-p${parts.length}` : ""), joins: false, pts: [] }); part.pts.push(STREAM_ROW.map(k => p[k])); part.joins = !!l.joins && i === l.pts.length - 1; });
   return parts.filter(q => q.pts.length > 1); });
+/* line heights by line, kept as pairs: Foundry merges objects into a flag, so a deleted line's would never leave it. Sheets drawn before 0.24.0 have an object */
+const profilesOf = st => Array.isArray(st.profiles) ? Object.fromEntries(st.profiles) : st.profiles ?? {};
 const unpackStreams = list => (list ?? []).map(l => ({ id: l.id, kind: "creek", auto: true, joins: l.joins, pts: l.pts.map(p => Object.fromEntries(STREAM_ROW.map((k, i) => [k, p[i]]))) }));
 
 /** Draw a sheet's land from the world data. Skips the image when nothing that shapes land has changed. */
@@ -387,10 +392,10 @@ export async function renderSheet(scene, { force = false } = {}) {
   const w = world(), { meta, data } = await loadSurvey();
   const slice = surveySlice(data, meta, st.frame), villages = w.pins.filter(p => p.kind === "village" && inFrame(st.frame, p, 12));
   const key = JSON.stringify([RENDER_VERSION, meta.date, w.seed, st.frame, w.paint, w.lines, villages, strHash(flowKey(meta, w))]);
-  let map, streams = st.streams ?? [];
+  let map, streams = st.streams ?? [], drawnFor = key;
   if (!force && st.renderKey === key) map = { fingerprint: st.fingerprint, skipped: true };
   else {
-    const lines = await linesIn(w, meta, data, st.frame); streams = packStreams(lines, st.frame);
+    const lines = await linesIn(w, meta, data, st.frame); streams = packStreams(lines, st.frame); if (lines.without) drawnFor = null;
     const R = renderMap({ seed: w.seed, frame: st.frame, slice, paint: w.paint, lines, pins: w.pins });
     const blob = await new Promise(res => R.canvas.toBlob(res, "image/webp", 0.82));
     if (!blob) throw new Error("This browser couldn't make the map image.");
@@ -401,11 +406,22 @@ export async function renderSheet(scene, { force = false } = {}) {
     await scene.levels.contents[0].update({ background: { src: `${up.path}?v=${rev}` } });
     map = { fingerprint: R.fingerprint, bytes: blob.size, rev, slot };
   }
-  const pins = await syncPins(scene, w.pins.filter(p => inFrame(st.frame, p)));
-  await scene.setFlag(ID, "state", { ...st, renderKey: key, rev: map.rev ?? st.rev, slot: map.slot ?? st.slot, fingerprint: map.fingerprint, streams, profiles: Object.fromEntries(withProfiles(w, meta, data).filter(l => l.profile && lineCourse(l, w.seed).some(p => inFrame(st.frame, p, 3))).map(l => [l.id, l.profile])), slice: slice.data, sliceSea: slice.sea ?? null, sliceMass: slice.mass ?? null, sliceBox: { x0: slice.x0, y1: slice.y1, w: slice.w, h: slice.h } });
-  if (canvas.scene?.id === scene.id) queueLayout();
+  /* the pins as they stand now, not as they stood when the drawing began: one may have been dragged since */
+  const pins = await pinTurn(() => syncPins(scene, world().pins.filter(p => inFrame(st.frame, p))));
+  await scene.setFlag(ID, "state", { ...st, renderKey: drawnFor, rev: map.rev ?? st.rev, slot: map.slot ?? st.slot, fingerprint: map.fingerprint, streams, profiles: withProfiles(w, meta, data).filter(l => l.profile).map(l => [l.id, l.profile]), slice: slice.data, sliceSea: slice.sea ?? null, sliceMass: slice.mass ?? null, sliceBox: { x0: slice.x0, y1: slice.y1, w: slice.w, h: slice.h } });
+  if (canvas.scene?.id === scene.id) redrawLines();
   return { map, pins };
 }
+/** Draw several sheets, one after another. One that can't be drawn, or is deleted meanwhile, doesn't stop the rest. */
+async function renderSheets(scenes) {
+  const sheets = [], failed = []; round = {}; try {
+  for (const s of scenes) { if (!game.scenes.has(s.id)) continue;
+    try { sheets.push({ scene: s.id, name: s.name, ...(await renderSheet(s)) }); } catch (e) { if (!game.scenes.has(s.id)) continue; console.error(`${ID} | ${s.name}`, e); failed.push({ scene: s.id, name: s.name, error: e.message }); } }
+  } finally { round = null; }
+  return { sheets, failed };
+}
+/* "Updated 5 sheets." or "Updated 4 of 5 sheets. Not drawn: North (the reason)" */
+const sheetsSaid = (word, { sheets, failed }) => { const all = sheets.length + failed.length; return failed.length ? `${word} ${sheets.length} of ${all} sheets. Not drawn: ${failed.map(f => `${f.name} (${f.error})`).join("; ")}` : `${word} ${all} sheet${all === 1 ? "" : "s"}.`; };
 
 /* ---------- pins ---------- */
 async function pinFolder() {
@@ -440,11 +456,12 @@ const pinTurn = inTurn();
 Hooks.on("updateNote", (doc, change, opts, userId) => {
   if (opts.lssSync || !game.users.activeGM?.isSelf || !game.users.get(userId)?.isGM || !("x" in change || "y" in change)) return;
   const pinId = doc.getFlag(ID, "pinId"), scene = doc.parent; if (!pinId || !scene?.getFlag(ID, "state")?.frame) return;
-  const at = toMiles(scene, doc.x, doc.y);
+  const to = { x: doc.x, y: doc.y }, at = toMiles(scene, to.x, to.y);
   pinTurn(async () => {
     const w = world(), pin = w.pins.find(p => p.id === pinId); if (!pin) return;
     if (Math.abs(at.x - pin.x) < .001 && Math.abs(at.y - pin.y) < .001) return;
     pin.x = at.x; pin.y = at.y; await saveWorld(w);
+    if (scene.notes.has(doc.id) && (doc.x !== to.x || doc.y !== to.y)) await doc.update(to, { lssSync: true });   /* a redraw that was just placing pins had put it back */
     for (const other of sheetScenes()) if (other.id !== scene.id) await syncPins(other, w.pins.filter(p => inFrame(other.getFlag(ID, "state").frame, p)));
     if (pin.kind === "village") ui.notifications.info(`${pin.name} moved. The land around a village depends on where it stands: "Redraw all sheets" in the Survey Sheet window brings it up to date.`);
   }).catch(e => { console.error(e); ui.notifications.error(`The pin's new place couldn't be saved: ${e.message}`); });
@@ -469,9 +486,8 @@ export async function applySheet(raw, sceneArg, { keep = [] } = {}) {
       for (const p of next.pins ?? []) { const o = old.get(p.id); if (!o || o.known === p.known && o.name === p.name) continue;
         for (const j of game.journal.filter(j => j.getFlag(ID, "pinId") === p.id && j.getFlag(ID, "managed"))) await j.update({ name: p.name, "ownership.default": p.known ? 1 : 0 }); }
       await saveWorld({ ...w, ...next }); });
-    const scenes = sceneArg ? [sceneArg] : sheetScenes(), results = [];
-    for (const s of scenes) results.push({ scene: s.id, name: s.name, ...(await renderSheet(s)) });
-    return { ok: true, sheets: results };
+    if (sceneArg) return { ok: true, sheets: [{ scene: sceneArg.id, name: sceneArg.name, ...(await renderSheet(sceneArg)) }], failed: [] };
+    const r = await renderSheets(sheetScenes()); return { ok: !r.failed.length, ...r };
   });
 }
 /** The window's Apply to map: as applySheet, but it asks first when the data would move pins that already stand on the map (they may have
@@ -491,9 +507,9 @@ export function exportSheet(sceneArg) {
   if (!game.user.isGM) throw new Error("Only a GM can read the sheet data.");
   const scene = sceneArg ?? (canvas.scene?.getFlag(ID, "state")?.frame ? canvas.scene : sheetScenes()[0]);
   if (!scene) throw new Error("No sheet exists yet.");
-  const st = scene.getFlag(ID, "state"), w = world();
+  const st = scene.getFlag(ID, "state"), w = world(), profiles = profilesOf(st);
   const meta = survey(), hexR = meta ? +(new foundry.grid.HexagonalGrid(meta.grid).sizeY / 2 / meta.pxPerMile).toFixed(4) : undefined;
-  return { ok: true, scene: scene.id, name: scene.name, frame: st.frame, hexes: st.hexes, hexR, slice: { ...st.sliceBox, data: st.slice, ...(st.sliceSea && st.sliceMass ? { sea: st.sliceSea, mass: st.sliceMass } : {}) }, seed: w.seed, paint: w.paint, lines: (w.lines ?? []).map(l => st.profiles?.[l.id] ? { ...l, profile: st.profiles[l.id] } : l), streams: unpackStreams(st.streams), pins: w.pins, rev: st.rev, fingerprint: st.fingerprint };
+  return { ok: true, scene: scene.id, name: scene.name, frame: st.frame, hexes: st.hexes, hexR, slice: { ...st.sliceBox, data: st.slice, ...(st.sliceSea && st.sliceMass ? { sea: st.sliceSea, mass: st.sliceMass } : {}) }, seed: w.seed, paint: w.paint, lines: (w.lines ?? []).map(l => profiles[l.id] ? { ...l, profile: profiles[l.id] } : l), streams: unpackStreams(st.streams), pins: w.pins, rev: st.rev, fingerprint: st.fingerprint };
 }
 
 /* ---------- picking hexes on the World Map ---------- */
@@ -764,12 +780,12 @@ class SheetPanel extends foundry.applications.api.ApplicationV2 {
     const status = t => { this.statusText = t; const el = this.element?.querySelector("#lss-status"); if (el) el.textContent = t; };
     const run = async (fn, done) => { if (busy) return status(BUSY); status("Working…"); try { status(await fn()); if (done) this.render(); } catch (e) { status(e instanceof SyntaxError ? "That isn't Survey Sheet data. Copy it from the sheet again." : e.message); } };
     const on = (sel, fn) => result.querySelector(sel).addEventListener("click", fn);
-    on('[data-do="origin"]', () => run(() => exclusive(async () => {
-      const n = canvas.notes.controlled[0]; if (!n) throw new Error("Select a pin on this map first.");
+    on('[data-do="origin"]', () => run(async () => {
+      const n = canvas.notes.controlled[0]?.document; if (!n) throw new Error("Select a pin on this map first.");
       const have = sheetScenes().length;   /* every sheet, pin, line and explored mile is counted from the origin */
-      if (world().origin && have && !await foundry.applications.api.DialogV2.confirm({ window: { title: "Move the world origin?" }, content: `<p>${have} sheet${have === 1 ? " is" : "s are"} already measured from the old origin. After the next survey, every sheet, pin, creek and road, and everything the party has explored, will sit on different ground.</p>` }).catch(() => false)) return "The origin stays where it was.";
-      const o = await setWorldOrigin(canvas.scene, n.document.x, n.document.y); return `Origin set at ${n.document.text} (${o.x}, ${o.y}).`;
-    }), true));
+      if (world().origin && have && !await askOnce(() => foundry.applications.api.DialogV2.confirm({ window: { title: "Move the world origin?" }, content: `<p>${have} sheet${have === 1 ? " is" : "s are"} already measured from the old origin. After the next survey, every sheet, pin, creek and road, and everything the party has explored, will sit on different ground.</p>` }).catch(() => false))) return "The origin stays where it was.";
+      const o = await exclusive(() => setWorldOrigin(n.parent, n.x, n.y)); return `Origin set at ${n.text} (${o.x}, ${o.y}).`;   /* the pin's own map: another may be open by now */
+    }, true));
     on('[data-do="survey"]', () => run(() => exclusive(async () => { const m = await surveyWorldMap(canvas.scene, f => status(`Surveying… ${Math.round(f * 100)}%`)); return `Surveyed ${m.w} by ${m.h} miles.`; }), true));
     on('[data-do="make"]', () => run(() => exclusive(async () => {
       const r = await createSheet({ hexes: [...picked.values()], name: this.element.querySelector("#lss-name").value });
@@ -781,16 +797,18 @@ class SheetPanel extends foundry.applications.api.ApplicationV2 {
     on('[data-do="link"]', () => run(() => exclusive(async () => { const r = await linkSheets(); return `${r.gates} gate${r.gates === 1 ? "" : "s"} between ${r.sheets} sheet${r.sheets === 1 ? "" : "s"}.`; })));
     on('[data-do="organize"]', () => run(() => exclusive(async () => { const r = await organizeSheets(); return `${r.moved} sheet${r.moved === 1 ? "" : "s"} moved into ${r.folder}.`; }), true));
     on('[data-do="refresh"]', () => run(() => exclusive(async () => { const r = await renderSheet(canvas.scene, { force: true }); return `Redrawn (${Math.round((r.map.bytes || 0) / 1024)} KB).`; })));
-    on('[data-do="refreshAll"]', () => run(() => exclusive(async () => { let n = 0; for (const s of sheetScenes()) { await renderSheet(s); n++; } return `Checked ${n} sheet${n === 1 ? "" : "s"}.`; })));
+    on('[data-do="refreshAll"]', () => run(() => exclusive(async () => { return sheetsSaid("Checked", await renderSheets(sheetScenes())); })));
     on('[data-do="explore"]', () => run(() => exclusive(async () => { const r = await syncExploration(); return `Read ${r.harvested} changed area${r.harvested === 1 ? "" : "s"}; revealed on ${r.restored.filter(x => x[1]).length} scene${r.restored.filter(x => x[1]).length === 1 ? "" : "s"}.`; }), true));
-    on('[data-do="apply"]', () => run(async () => { const r = await applyPasted(JSON.parse(this.element.querySelector("#lss-paste").value)); return !r ? "Nothing was changed." : `Updated ${r.sheets.length} sheet${r.sheets.length === 1 ? "" : "s"}.`; }));
-    on('[data-do="copy"]', () => run(async () => { const t = JSON.stringify(exportSheet(canvas.scene)); const area = this.element.querySelector("#lss-paste"); area.value = t; area.select(); await navigator.clipboard?.writeText(t); return "Copied. If pasting doesn't work, copy the text in the box."; }));
+    on('[data-do="apply"]', () => run(async () => { const r = await applyPasted(JSON.parse(this.element.querySelector("#lss-paste").value)); return !r ? "Nothing was changed." : sheetsSaid("Updated", r); }));
+    on('[data-do="copy"]', () => run(async () => { const t = JSON.stringify(exportSheet(canvas.scene)); const area = this.element.querySelector("#lss-paste"); area.value = t; area.select(); try { await navigator.clipboard.writeText(t); return "Copied. If pasting doesn't work, copy the text in the box."; } catch { area.closest("details").open = true; area.focus(); area.select(); return "The browser didn't allow copying. The text is selected in the box: press Ctrl+C."; } }));
   }
 }
 
 /* ---------- pins keep one screen size, and crowded minor pins wait until you zoom in ---------- */
 const PIN_PX = 48, LABEL_PX = 15, RANK = { village: 0, gate: 1, ruin: 2, camp: 3, site: 4 };
-let hexLines = null, lineCache = null;
+let hexLines = null, lineCache = null, linesDrawn = null;
+/* the lines are drawn again when the zoom changes or something they show does, not on every step of a pan */
+const redrawLines = () => { linesDrawn = null; queueLayout(); };
 /* a stream's course, from its source down, cut into runs of one screen width: thin where it starts, widening with the miles it has run */
 function streamRuns(kind, course, small) {
   /* the small streams stay finer than the GM's own water: by the land that drains to them, which is what their miles run stand for */
@@ -806,13 +824,17 @@ function streamRuns(kind, course, small) {
 function drawHexLines(zoom, state) {
   /* Drawn below the fog of war, so unexplored land still hides the road and creek. */
   const parent = canvas.environment ?? canvas.interface;
+  const now = [zoom, canvas.scene.id, parent, canvas.dimensions.sceneRect.width, canvas.dimensions.sceneRect.height];
+  if (hexLines && !hexLines.destroyed && hexLines.parent === parent && hexLines.mask && !hexLines.mask.destroyed && linesDrawn?.every((v, i) => v === now[i])) return;
+  linesDrawn = now;
   if (!hexLines || hexLines.destroyed || hexLines.parent !== parent) { hexLines = new PIXI.Graphics(); parent.addChild(hexLines); }
   /* lines run on across the world, so stop them at the map's edge */
   const r = canvas.dimensions.sceneRect; if (hexLines.mask && !hexLines.mask.destroyed) hexLines.mask.destroy();
   hexLines.mask = parent.addChild(new PIXI.Graphics().beginFill(0xffffff).drawRect(r.x, r.y, r.width, r.height).endFill());
-  const w = world(), climbs = id => { const h = (state.profiles?.[id]?.h ?? []).filter(v => v != null); return h.length > 1 && h[0] < h[h.length - 1]; };   /* drawn from its mouth */
-  const lk = JSON.stringify([w.seed, w.lines, w.lines.map(l => climbs(l.id)), canvas.scene.id, state.renderKey]);
-  if (lineCache?.key !== lk) lineCache = { key: lk, courses: [...unpackStreams(state.streams), ...w.lines].map(l => { const course = lineCourse(l, w.seed); return { kind: l.kind, small: !!l.auto, course, runs: isStream(l) ? streamRuns(l.kind, climbs(l.id) ? [...course].reverse() : course, l.auto) : null }; }) };
+  const w = world(), profiles = profilesOf(state), climbs = id => { const h = (profiles[id]?.h ?? []).filter(v => v != null); return h.length > 1 && h[0] < h[h.length - 1]; };   /* drawn from its mouth */
+  const lk = JSON.stringify([w.seed, w.lines, w.lines.map(l => climbs(l.id)), canvas.scene.id, state.renderKey, state.rev, w.paint]);
+  const painted = lineCache?.key !== lk ? decodePaint(w.paint) : null;
+  if (painted) lineCache = { key: lk, courses: [...unpackStreams(state.streams).flatMap(l => outsidePaint(l.pts, painted).map(pts => ({ ...l, pts }))), ...w.lines].map(l => { const course = lineCourse(l, w.seed); return { kind: l.kind, small: !!l.auto, course, runs: isStream(l) ? streamRuns(l.kind, climbs(l.id) ? [...course].reverse() : course, l.auto) : null }; }) };
   const trace = pts => pts.forEach((pt, i) => { const p = toScene(canvas.scene, pt.x, pt.y); i ? hexLines.lineTo(p.x, p.y) : hexLines.moveTo(p.x, p.y); });
   hexLines.clear();
   const shown = lineCache.courses.filter(l => l.course.some(p => inFrame(state.frame, p, 2)));
@@ -830,7 +852,7 @@ function drawHexLines(zoom, state) {
 function layoutPins() {
   if (!canvas?.ready) return;
   const state = canvas.scene?.getFlag(ID, "state");
-  if (!state?.frame) { if (hexLines && !hexLines.destroyed) hexLines.clear(); return; }
+  if (!state?.frame) { if (hexLines && !hexLines.destroyed) { hexLines.clear(); linesDrawn = null; } return; }
   drawHexLines(canvas.stage.scale.x, state);
   const kinds = Object.fromEntries(world().pins.map(p => [p.id, p.kind]));
   const rank = n => RANK[kinds[n.document.getFlag(ID, "pinId")]] ?? 5;
@@ -855,7 +877,10 @@ function queueLayout() {
   layoutQueued = true;
   requestAnimationFrame(() => { layoutQueued = false; layoutPins(); drawPicked(); });
 }
-Hooks.on("canvasReady", () => { refreshPanel(); });
+Hooks.on("canvasReady", () => { linesDrawn = null; refreshPanel(); });
+/* a sheet drawn again, or a line or paint changed, by any GM: every page that shows the sheet draws its lines again */
+Hooks.on("updateScene", (scene, change) => { if (canvas.scene?.id === scene.id && change.flags?.[ID]) redrawLines(); });
+Hooks.on("updateSetting", s => { if (s.key === `${ID}.world` || s.key === `${ID}.survey`) redrawLines(); });
 for (const hook of ["canvasReady", "canvasPan", "drawNote", "refreshNote", "createNote", "updateNote", "deleteNote"]) Hooks.on(hook, queueLayout);
 
 /* ---------- encounter maps ----------
@@ -866,7 +891,7 @@ for (const hook of ["canvasReady", "canvasPan", "drawNote", "refreshNote", "crea
 const ENC_FOLDER = "Encounter Maps", ENC_PX = 100, ENC_MAX = 120, CANOPY_ELEV = 20, READ_SCHEMA = 1;
 /* Raised when the generator lays the same spot out differently. A map keeps the number it was drawn by: one with a lower number still shows
    the old picture, walls and terrain, so readEncounterMap marks it `stale` and Extend says that the whole map is drawn afresh. */
-const GENERATOR = 5;
+const GENERATOR = 6;
 const encFolder = async () => game.folders.find(f => f.type === "Scene" && f.name === ENC_FOLDER) ?? Folder.create({ name: ENC_FOLDER, type: "Scene" });
 async function uploadCanvas(cv, name) {
   const blob = await new Promise(res => cv.toBlob(res, "image/webp", 0.86));
@@ -1197,8 +1222,8 @@ Hooks.on("updateScene", (scene, changed) => { if (("width" in changed || "height
 /* the module's own group in the left-hand bar (GM only). It works on the notes layer, so pins stay visible and draggable
    with its Select tool. */
 const CONTROL = "lythara";
-/* how a picking tool is used, said once each time it is picked up, not again when Foundry redraws the bar or the map */
-const told = new Set(), howTo = (tool, active, text) => { if (!active) told.delete(tool); else if (!told.has(tool)) { told.add(tool); ui.notifications.info(text); } };
+/* how a picking tool is used, said once each time it is picked up, not again when Foundry redraws the bar or the map; but said anew when another map needs other words */
+const told = new Map(), howTo = (tool, active, text) => { if (!active) told.delete(tool); else if (told.get(tool) !== text) { told.set(tool, text); ui.notifications.info(text); } };
 Hooks.on("getSceneControlButtons", controls => {
   if (!game.user.isGM) return;
   controls[CONTROL] = { name: CONTROL, title: "Maps", icon: "fa-solid fa-map-location-dot", layer: "notes", order: (controls.notes?.order ?? 10) + 0.5, activeTool: "select",
