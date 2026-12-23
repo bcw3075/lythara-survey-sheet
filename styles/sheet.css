@@ -3,6 +3,11 @@
 .lss-panel, .lss-key, .lss-ask { --lss-line: color-mix(in srgb, var(--color-text-primary) 22%, transparent); }
 :is(.lss-panel, .lss-ask) button.lss-main { font-weight: bold; text-transform: none; }
 :is(.lss-panel, .lss-ask) button.lss-main:not(:disabled) { --button-background-color: var(--color-warm-1); --button-border-color: var(--color-cool-5); --button-text-color: var(--color-cool-5); --button-hover-background-color: var(--color-warm-2); --button-hover-border-color: var(--color-warm-3); --button-hover-text-color: var(--color-light-1); }
+/* a greyed button keeps its outline and its words in both themes */
+:is(.lss-panel, .lss-ask) button:disabled { --button-background-color: transparent; border-color: var(--lss-line); }
+.theme-light :is(.lss-panel, .lss-ask) button:disabled, :is(.lss-panel, .lss-ask).theme-light button:disabled { color: color-mix(in srgb, var(--color-text-primary) 62%, transparent); }
+/* Foundry's own grey for examples: a text box has none in the dark theme */
+:is(.lss-panel, .lss-ask) textarea::placeholder { color: var(--input-placeholder-color, var(--color-form-hint)); }
 .lss-ask .form-footer { justify-content: flex-end; }
 .lss-ask .form-footer > button { flex: 0 1 auto; width: auto; }
 .lss-ask .form-footer > button.lss-main { order: 1; }

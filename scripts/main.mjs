@@ -496,10 +496,10 @@ export async function applySheet(raw, sceneArg, { keep = [] } = {}) {
 export async function applyPasted(raw) {
   const moved = Array.isArray(raw?.pins) ? movedPins(world().pins, cleanPins(raw.pins)) : [];
   if (!moved.length) return applySheet(raw);
-  const n = moved.length, one = n === 1, list = moved.slice(0, 8).map(p => `<li>${esc(p.name)}, ${p.miles < .1 ? "less than a tenth of a mile" : `${p.miles.toFixed(1)} miles`}</li>`).join("") + (n > 8 ? `<li>and ${n - 8} more</li>` : "");
+  const n = moved.length, one = n === 1, list = moved.slice(0, 8).map(p => `<li>${esc(p.name)}, moved ${p.miles < .1 ? "less than a tenth of a mile" : `${p.miles.toFixed(1)} miles`}</li>`).join("") + (n > 8 ? `<li>and ${n - 8} more</li>` : "");
   const pick = await askOnce(() => foundry.applications.api.DialogV2.wait({ ...asks(), window: { title: "Move pins?" }, rejectClose: false,
     content: `<p>This data has ${one ? "a pin" : `${n} pins`} in a different place from the map now. If you dragged ${one ? "it" : "them"} after copying the data, keep ${one ? "it" : "them"} where ${one ? "it is" : "they are"}.</p><ul>${list}</ul><p>Everything else in the data is applied either way.</p>`,
-    buttons: [{ action: "keep", label: one ? "Keep the pin where it is" : "Keep the pins where they are", icon: "fa-solid fa-thumbtack", default: true, class: MAIN }, { action: "move", label: one ? "Move the pin" : "Move the pins", icon: "fa-solid fa-arrows-up-down-left-right" }, { action: "cancel", label: "Cancel", icon: "fa-solid fa-xmark" }] }));
+    buttons: [{ action: "cancel", label: "Cancel", icon: "fa-solid fa-xmark" }, { action: "keep", label: one ? "Keep the pin where it is" : "Keep the pins where they are", icon: "fa-solid fa-thumbtack", default: true, class: MAIN }, { action: "move", label: one ? "Move the pin" : "Move the pins", icon: "fa-solid fa-arrows-up-down-left-right" }] }));
   if (pick !== "keep" && pick !== "move") return null;
   return applySheet(raw, undefined, { keep: pick === "keep" ? moved.map(p => p.id) : [] });
 }
@@ -644,19 +644,24 @@ const esc = t => String(t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;",
    The form scrolls and its button row stays pinned inside the window: with the whole window scrolling, the button sat on the bottom edge, below the fold (live test 2026-11-15). */
 function encStyle() { if (document.getElementById("lss-enc-style")) return; const st = document.createElement("style"); st.id = "lss-enc-style";
   st.textContent = `.lss-enc .window-content{overflow:hidden!important}.lss-enc form.dialog-form{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}.lss-enc .dialog-content{flex:1 1 auto;min-height:0;overflow-y:auto;padding-right:6px}.lss-enc .form-footer{flex:0 0 auto;padding-top:8px}.lss-enc .lss-tune{display:grid!important;grid-template-columns:1fr 1fr;gap:4px 14px}.lss-enc .lss-tune legend{grid-column:1/-1}.lss-enc .lss-slider{display:grid;grid-template-columns:6.5em 1fr;align-items:center;gap:6px}.lss-enc .lss-slider input[type=range]{width:100%;margin:0}.lss-enc .lss-slider .hint{margin:0}.lss-enc textarea{width:100%}`; document.head.appendChild(st); }
-async function askEncounter(scene, w, g = {}) {
+const NOTES_EXAMPLE = "e.g. a pond in the north-east, a stand of dead trees, a cave entrance on the west side facing east";
+export async function askEncounter(scene, w, g = {}) {
   encStyle();
   const D = foundry.applications.api.DialogV2, def = `Encounter: ${scene.name} (${w.x.toFixed(2)}, ${w.y.toFixed(2)})`, place = g.place ?? "none";
   const near = g.nearby ?? [], opt = (v, l, sel) => `<option value="${v}"${sel ? " selected" : ""}>${esc(l)}</option>`;
-  return D.input({ ...asks("lss-enc"), window: { title: g.fight ? "Fight here" : "Encounter map on a spot", resizable: true }, position: { width: 640, height: Math.min(window.innerHeight - 40, 760), top: 20 }, ok: { label: g.fight ? "Fight here" : "Make the map", class: MAIN },
+  const shared = asks("lss-enc"), render = (ev, dialog) => { shared.render(ev, dialog); const notes = dialog.element.querySelector("[name=notes]"); if (notes) notes.placeholder = NOTES_EXAMPLE;
+    /* with a map that is already there, only where the party goes still counts */
+    const reuse = dialog.element.querySelector("[name=reuse]"), idle = () => { for (const f of dialog.element.querySelectorAll("[name=name], [name=cols], [name=rows], [name=notes], [name^=tune_]")) f.disabled = !!reuse?.value; };
+    if (reuse) { reuse.addEventListener("change", idle); idle(); } };   /* Foundry takes the grey example out of a question's text box */
+  return D.input({ ...shared, render, window: { title: g.fight ? "Fight here" : "Encounter map on a spot", resizable: true }, position: { width: 640, height: Math.min(window.innerHeight - 40, 920), top: 20 }, ok: { label: g.fight ? "Fight here" : "Make the map", class: MAIN },
     content: `${near.length ? `<div class="form-group"><label>Map</label><select name="reuse">${opt("", "Build a new map", false)}${near.map((n, i) => opt(n.id, `Use “${n.name}” (${n.ft} ft away)`, i === 0)).join("")}</select></div>
-      <p class="hint">An encounter map already covers this spot. Using it keeps its tokens, notes and drawings; the settings below only apply to a new map.</p>` : ""}
+      <p class="hint">An encounter map already covers this spot. Using it keeps its tokens, notes and drawings; the greyed settings are for a new map.</p>` : ""}
       <p>An encounter map centred on ${g.fight ? "the party" : "the spot you clicked"}, ${Math.abs(w.x).toFixed(2)} mi ${w.x < 0 ? "west" : "east"} and ${Math.abs(w.y).toFixed(2)} mi ${w.y < 0 ? "south" : "north"} of the world origin.</p>${g.fight && g.wanted ? `<p>Where the party stands the sheet shows <b>${esc(g.wanted)}</b>.</p>` : ""}${!g.fight && g.ground ? `<p>Around your click the sheet shows <b>${esc(g.wanted)}</b>. Best match nearby: <b>${esc(g.ground)}</b>${g.water ? `. The ${g.water} you clicked runs through it` : ""}${g.moved > .005 ? `, ${Math.round(g.moved * FT_PER_MI)} ft from your click` : ""}${g.cols && g.cols !== 40 ? `, on a ${g.cols}×${g.rows} map so it all fits` : ""}.</p>` : ""}
       <div class="form-group"><label>Name</label><input type="text" name="name" value="${esc(def)}"></div>
       <div class="form-group"><label>Squares across</label><input type="number" name="cols" value="${g.cols ?? 40}" min="10" max="${ENC_MAX}" step="1"></div>
       <div class="form-group"><label>Squares down</label><input type="number" name="rows" value="${g.rows ?? 40}" min="10" max="${ENC_MAX}" step="1"></div>
       <div class="form-group"><label>The party</label><select name="place">${opt("none", "Don't place them", place === "none")}${opt("edge", "At the edge they came in by", place === "edge")}${opt("middle", "In the middle (ambush)", place === "middle")}</select></div>
-      <div class="form-group stacked"><label>Add to the map</label><textarea name="notes" rows="2" placeholder="e.g. a pond in the north-east, a stand of dead trees, a cave entrance on the west side facing east"></textarea>
+      <div class="form-group stacked"><label>Add to the map</label><textarea name="notes" rows="2"></textarea>
         <p class="hint">Known: lake, pond, stream, river, dead trees, clearing, boulders, rock outcrop, cave entrance, standing stones, ruins, campsite, fallen giant tree. A campsite is lit by default: say “a campsite with a cold fire” (dead, burnt-out) or “a campsite, no fire” for the others. Places: north, south-east, middle, edge… Anything else is kept on the scene for Claude.</p></div>
       <fieldset class="lss-tune"><legend>Tune the spot (middle = the land as it is)</legend>${TUNE_LABELS.map(([k, label, lo, hi]) =>
         `<div class="lss-slider"><label>${label}</label><div><input type="range" name="tune_${k}" min="-100" max="100" step="10" value="0"><span class="hint">${lo}</span><span class="hint" style="float:right">${hi}</span></div></div>`).join("")}</fieldset>
@@ -799,7 +804,7 @@ class SheetPanel extends PlacedWindow {
         <div class="lss-row">${btn("refreshAll", "Redraw all sheets", "", "Draws again every sheet whose land, pins or lines have changed")}</div>
         <div class="lss-row">${btn("link", "Link sheets at their edges", "", "Rebuilds the strips that carry tokens from one sheet to the next")}${btn("organize", "Tidy sheets into the folder", "", `Moves every sheet into the ${SHEET_FOLDER} folder`)}</div>`)}
       ${page("world", `
-        <p>${sv ? `Surveyed ${new Date(sv.date).toLocaleDateString()}: ${sv.w} by ${sv.h} miles.` : "The World Map hasn't been surveyed yet."}${w.origin ? "" : " No world origin is set."}</p>
+        <p>${sv ? `Surveyed ${new Date(sv.date).toLocaleDateString(undefined, { dateStyle: "long" })}: ${sv.w} by ${sv.h} miles.` : "The World Map hasn't been surveyed yet."}${w.origin ? "" : " No world origin is set."}</p>
         <div class="form-group"><label for="lss-name">Region name</label><div class="form-fields"><input type="text" id="lss-name" placeholder="e.g. North Hills" ${isMap ? "" : "disabled"}></div></div>
         <h4>Survey</h4>
         <div class="lss-row">${btn("origin", "Set origin at the selected pin", noPin, "Every sheet, pin and line is measured from the origin")}${btn("survey", "Survey this map", noOrigin, "Reads the painted map mile by mile, so sheets can be made from it")}</div>${hint(noPin, noOrigin)}`)}
@@ -838,7 +843,7 @@ class SheetPanel extends PlacedWindow {
     }), true));
     on('[data-do="encParty"]', () => run(() => exclusive(async () => { status("Drawing the encounter map… about 15 seconds."); const r = await createEncounter({ view: true }); return `Made ${r.name} with ${r.members}${r.party && r.party.placed < r.party.wanted ? ` of ${r.party.wanted}` : ""} party member${r.members === 1 ? "" : "s"}. It opened for you only; activate it to bring the players.`; })));
     on('[data-do="link"]', () => run(() => exclusive(async () => { const r = await linkSheets(); return `${r.gates} gate${r.gates === 1 ? "" : "s"} between ${r.sheets} sheet${r.sheets === 1 ? "" : "s"}.`; })));
-    on('[data-do="organize"]', () => run(() => exclusive(async () => { const r = await organizeSheets(); return `${r.moved} sheet${r.moved === 1 ? "" : "s"} moved into ${r.folder}.`; }), true));
+    on('[data-do="organize"]', () => run(() => exclusive(async () => { const r = await organizeSheets(); return !r.moved ? "Every sheet is already in the folder." : `${r.moved} sheet${r.moved === 1 ? "" : "s"} moved into ${r.folder}.`; }), true));
     on('[data-do="refresh"]', () => run(() => exclusive(async () => { const r = await renderSheet(canvas.scene, { force: true }); return `Redrawn (${Math.round((r.map.bytes || 0) / 1024)} KB).`; })));
     on('[data-do="refreshAll"]', () => run(() => exclusive(async () => { return sheetsSaid("Checked", await renderSheets(sheetScenes())); })));
     on('[data-do="explore"]', () => run(() => exclusive(async () => { const r = await syncExploration(); return `Read ${r.harvested} changed area${r.harvested === 1 ? "" : "s"}; revealed on ${r.restored.filter(x => x[1]).length} scene${r.restored.filter(x => x[1]).length === 1 ? "" : "s"}.`; }), true));
