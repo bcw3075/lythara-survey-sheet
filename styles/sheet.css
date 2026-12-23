@@ -19,3 +19,11 @@
 .lss-enc .lss-slider input[type="range"] { width: 100%; margin: 0; }
 .lss-enc .lss-slider .hint { margin: 0; }
 .lss-enc textarea { width: 100%; }
+
+/* The map key */
+.lss-key .window-content { overflow-y: auto; }
+.lss-key h4 { margin: 0 0 8px; }
+.lss-key ul { list-style: none; margin: 0 0 14px; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; }
+.lss-key ul:last-child { margin-bottom: 0; }
+.lss-key li { display: flex; align-items: center; gap: 10px; margin: 0; min-width: 0; line-height: 1.2; }
+.lss-key canvas { flex: none; width: 75px; height: 37.5px; border-radius: 3px; outline: 1px solid rgb(0 0 0 / .5); }

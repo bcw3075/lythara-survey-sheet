@@ -1,4 +1,5 @@
 import { PPM, renderMap } from "./render.mjs";
+import { INK, KEY_GROUND, KEY_LINES, drawGround, drawLine } from "./key.mjs";
 import { CELL, decodePaint, outsidePaint, lineCourse, T as TERRAIN, TUNDRA, groundReader, isStream, profileKey, strHash, streamProfiles } from "./land.mjs";
 import { classifyImage, surveyToPng, surveyFromPng, surveySlice, makeSliceReader, SURVEY_FILE, SURVEY_VERSION } from "./survey.mjs";
 import { FLOW_FILE, flowFromPng, flowKey, flowToPng, streamsIn, worldFlow, worldReader } from "./flow.mjs";
@@ -840,11 +841,11 @@ function drawHexLines(zoom, state) {
   const shown = lineCache.courses.filter(l => l.course.some(p => inFrame(state.frame, p, 2)));
   /* travellers steer by these, so they stand out from the woods: a dark edge under a pale line. A stream starts thin and widens as it runs.
      All the water's dark edges come first, so streams run into each other, and then the roads, which cross it */
-  for (const dark of [true, false]) for (const l of shown) if (l.runs) for (const r of l.runs) { const wide = dark ? l.small ? 1.1 : 1.6 : 0, color = dark ? 0x12344a : 0x5fb4d8; hexLines.lineStyle({ width: (r.px + wide) / zoom, color, alpha: 1, cap: PIXI.LINE_CAP.ROUND, join: PIXI.LINE_JOIN.ROUND }); trace(r.pts); }
-  for (const l of shown) if (!l.runs) for (const [px, color] of l.kind === "track" ? [[3, 0x3a2c1c], [1.4, 0xd8c493]] : [[4.6, 0x3a2c1c], [2.4, 0xe8d6a4]]) { hexLines.lineStyle(px / zoom, color, 1); trace(l.course); }
+  for (const dark of [true, false]) for (const l of shown) if (l.runs) for (const r of l.runs) { const wide = dark ? l.small ? 1.1 : 1.6 : 0, color = dark ? INK.waterEdge : INK.water; hexLines.lineStyle({ width: (r.px + wide) / zoom, color, alpha: 1, cap: PIXI.LINE_CAP.ROUND, join: PIXI.LINE_JOIN.ROUND }); trace(r.pts); }
+  for (const l of shown) if (!l.runs) for (const [px, color] of l.kind === "track" ? INK.track : INK.road) { hexLines.lineStyle(px / zoom, color, 1); trace(l.course); }
   /* A pale line under a dark one keeps the hex edges readable on both dark forest and pale pasture. */
   const g = survey() ? mapGeometry() : null;
-  if (g) for (const [width, color, alpha] of [[2.4, 0xf1e6c9, 0.4], [1, 0x1f2a24, 0.65]]   /* the grid ranks last */) {
+  if (g) for (const [width, color, alpha] of INK.hex   /* the grid ranks last */) {
     hexLines.lineStyle(width / zoom, color, alpha);
     for (const h of state.hexes ?? []) { const v = g.hex(h).vertices; trace([...v, v[0]]); }
   }
@@ -1219,13 +1220,30 @@ Hooks.on("canvasReady", () => {
    tears down, and that would write its old-sized image over the moved one, so drop it: at most the last two seconds of walking,
    and the redraw marks where the tokens stand again. This hook runs before the teardown starts. */
 Hooks.on("updateScene", (scene, changed) => { if (("width" in changed || "height" in changed) && scene.getFlag(ID, "encounter") && canvas.scene?.id === scene.id) canvas.fog._updated = false; });
+/* The map key: what the colours and lines on a sheet mean. Anyone can open it, and it says nothing about what is where. */
+class KeyPanel extends foundry.applications.api.ApplicationV2 {
+  static DEFAULT_OPTIONS = { id: "lss-key", classes: ["lss-key"], window: { title: "Map key", contentClasses: ["standard-form"] }, position: { width: 460, height: "auto" } };
+  async _renderHTML() {
+    const el = document.createElement("div"), part = (title, list, draw) => {
+      const h = document.createElement("h4"), ul = document.createElement("ul"); h.textContent = title;
+      for (const g of list) { const li = document.createElement("li"), t = document.createElement("span"), cv = draw(g); cv.setAttribute("aria-hidden", "true"); t.textContent = g.label; li.append(cv, t); ul.append(li); }
+      el.append(h, ul);
+    };
+    part("Ground", KEY_GROUND, drawGround); part("Lines", KEY_LINES, drawLine);
+    return el;
+  }
+  _replaceHTML(result, content) { content.replaceChildren(result); }
+}
+let keyPanel = null;
+function toggleKey() { if (keyPanel?.rendered) return keyPanel.close(); keyPanel ??= new KeyPanel(); return keyPanel.render({ force: true }); }
+const keyTool = order => ({ name: "mapKey", title: "Map key", icon: "fa-solid fa-list-ul", button: true, order, onChange: () => { toggleKey(); } });
 /* the module's own group in the left-hand bar (GM only). It works on the notes layer, so pins stay visible and draggable
    with its Select tool. */
 const CONTROL = "lythara";
 /* how a picking tool is used, said once each time it is picked up, not again when Foundry redraws the bar or the map; but said anew when another map needs other words */
 const told = new Map(), howTo = (tool, active, text) => { if (!active) told.delete(tool); else if (told.get(tool) !== text) { told.set(tool, text); ui.notifications.info(text); } };
 Hooks.on("getSceneControlButtons", controls => {
-  if (!game.user.isGM) return;
+  if (!game.user.isGM) { if (controls.tokens?.tools && canvas.scene?.getFlag(ID, "state")?.frame) controls.tokens.tools.mapKey = keyTool(90); return; }   /* players find the key among their token tools, on a sheet */
   controls[CONTROL] = { name: CONTROL, title: "Maps", icon: "fa-solid fa-map-location-dot", layer: "notes", order: (controls.notes?.order ?? 10) + 0.5, activeTool: "select",
     onChange: (ev, active) => { if (!active) { setPicking(false); setEncPlacing(false); told.clear(); } },
     tools: {
@@ -1235,7 +1253,8 @@ Hooks.on("getSceneControlButtons", controls => {
       encounterHere: { name: "encounterHere", title: "Encounter map on a spot", icon: "fa-solid fa-chess-board", order: 3, onChange: (ev, active) => { setEncPlacing(active); howTo("spot", active, "Click a spot on a sheet or the World Map to make an encounter map there."); } },
       extendMap: { name: "extendMap", title: "Extend this map", icon: "fa-solid fa-expand-arrows-alt", button: true, order: 4, onChange: () => askExtend().catch(e => ui.notifications.error(e.message)) },
       backOverland: { name: "backOverland", title: "Back to the overland", icon: "fa-solid fa-person-walking-arrow-right", button: true, order: 5, onChange: () => askReturn().catch(e => ui.notifications.error(e.message)) },
-      surveySheet: { name: "surveySheet", title: "Survey Sheet", icon: "fa-solid fa-sliders", button: true, order: 8, onChange: () => { openPanel(); } }
+      surveySheet: { name: "surveySheet", title: "Survey Sheet", icon: "fa-solid fa-sliders", button: true, order: 8, onChange: () => { openPanel(); } },
+      mapKey: keyTool(6)
     } };
 });
 Hooks.once("ready", () => {
