@@ -11,7 +11,7 @@ const ID = "lythara-survey-sheet";
 const IMAGE_DIR = "assets/map-tools";
 const PIN_FOLDER = "Survey Sheet Pins";
 const KIND_ICON = { village: "icons/svg/village.svg", camp: `modules/${ID}/icons/camp.svg`, ruin: `modules/${ID}/icons/ruin.svg`, gate: `modules/${ID}/icons/gate.svg`, site: `modules/${ID}/icons/site.svg` };
-const RENDER_VERSION = 11, MAX_PX = 16000, OLD_PX = 8192, MARGIN = 3;
+const RENDER_VERSION = 12, MAX_PX = 16000, OLD_PX = 8192, MARGIN = 3;
 const PIN_STYLE = { hasBackground: false, alwaysShowTooltip: true, dropShadowEnabled: true, dropShadowColor: "#000000", dropShadowAlpha: 0.8, dropShadowDistance: 0, dropShadowBlur: 2, dropShadowAngle: 0, strokeColor: "#000000", strokeAlpha: 1, strokeThickness: 4 };
 
 const FP = () => foundry.applications.apps.FilePicker.implementation;
@@ -575,7 +575,9 @@ async function sheetImage(scene) {
   return img;
 }
 /* one pixel of the sheet picture: what ground it shows (null for ink and shadow) */
-const pixClass = (r, gg, b) => { const mx = Math.max(r, gg, b), mn = Math.min(r, gg, b), L = (r + gg + b) / 3, sat = mx ? (mx - mn) / mx : 0;
+export const pixClass = (r, gg, b) => { const mx = Math.max(r, gg, b), mn = Math.min(r, gg, b), L = (r + gg + b) / 3, sat = mx ? (mx - mn) / mx : 0;
+  /* the dark trees: old growth, hemlock, pine and spruce are green under the ink's brightness, and the ink is brown */
+  if (b > r + 12 && b >= gg - 4 && L > 55) return "water"; if (gg >= r + 6 && gg >= b && L > 34) return "woods";
   if (L < 70) return null; return b > r + 12 && b >= gg - 4 ? "water" : gg >= r - 2 && gg - b > 22 ? "woods" : sat < .14 ? (L > 175 ? "snow" : "crag") : "open"; };
 /* the sheet picture around a world point, half-size R miles: pixels and where they sit */
 export async function sheetPatch(scene, w, R) {
@@ -900,7 +902,7 @@ for (const hook of ["canvasReady", "canvasPan", "drawNote", "refreshNote", "crea
 const ENC_FOLDER = "Encounter Maps", ENC_PX = 100, ENC_MAX = 120, CANOPY_ELEV = 20, READ_SCHEMA = 1;
 /* Raised when the generator lays the same spot out differently. A map keeps the number it was drawn by: one with a lower number still shows
    the old picture, walls and terrain, so readEncounterMap marks it `stale` and Extend says that the whole map is drawn afresh. */
-const GENERATOR = 6;
+const GENERATOR = 7;
 const encFolder = async () => game.folders.find(f => f.type === "Scene" && f.name === ENC_FOLDER) ?? Folder.create({ name: ENC_FOLDER, type: "Scene" });
 async function uploadCanvas(cv, name) {
   const blob = await new Promise(res => cv.toBlob(res, "image/webp", 0.86));

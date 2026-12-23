@@ -387,8 +387,8 @@ export function planEncounter(data, { cx, cy, cols = 40, rows = 40, tune, yearFr
   };
   const forest = t => t === T.woods || t === T.old, clearOf = (u, v, ft) => waterAt(u, v) < -ft / 6 && roadAt(u, v) > 6 + ft;
   /* what grows at a point: on the sheet's drawn tree line, and on the ground itself (null where the land names no tree) */
-  const edgeSpecies = (wx, wy, r4, t) => (t === T.snow || t === T.crag || t === T.bad ? null : story.speciesAt(wx, wy, T.woods))
-    ?? { kind: "spruce", col: PAL.spruce[(r4 * 7 | 0) % 3] };   /* the high tree line is evergreen */
+  const edgeSpecies = (wx, wy, r4, t) => { const sp = story.speciesAt(wx, wy, T.woods); if (sp && (EVERGREEN.has(sp.kind) || t !== T.snow && t !== T.crag && t !== T.bad)) return sp;
+    const kind = story.montane(wx, wy) > .75 ? "spruce" : "pine"; return { kind, col: PAL[kind][(r4 * 7 | 0) % PAL[kind].length] }; };   /* the tree line on rock and snow is evergreen: the kind this height has */
   const speciesHere = (wx, wy, t) => { let sp = story.speciesAt(wx, wy, t); for (let k = 1; !sp && forest(t) && k < 6; k++) sp = story.speciesAt(wx + k * .004, wy - k * .003, t); return sp; };
   const treeChance = t => t === T.old ? .72 : t === T.woods ? .78 : t === T.damp ? .5 : t === T.rough ? .035 : t === T.hills ? .05 : t === T.fields ? .006 : 0;
   /* a strip of trees, mostly willow, stands along running water in open country too */

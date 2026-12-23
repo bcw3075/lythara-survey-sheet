@@ -218,6 +218,6 @@ export function makeStory(land, close = null) {
     grid(sp, 0, (wx, wy, t, px, py, r3, r4, n, m) => { const s = speciesAt(wx, wy, t); if (!s || crowded(n, m)) return;
       const k = K * (.86 + r3 * .32), [W, H] = SIZE[s.kind]; if (blocked(px - W * k, py - H * k, px + W * k, py + 3 * K)) return; place = [wx, wy]; TREE[s.kind](c, px, py, k, s.col); });
   }
-  return { draw, speciesAt };
+  return { draw, speciesAt, montane };
 }
 
