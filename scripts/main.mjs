@@ -6,6 +6,7 @@ import { FLOW_FILE, flowFromPng, flowKey, flowToPng, streamsIn, worldFlow, world
 import { harvestScene, restoreScene, growExplored, syncExploration, exploredArea } from "./explore.mjs";
 import { planEncounter, drawEncounter, parseNotes, streamFt, squareCosts, readPlan, readLand as landOfPlan, LAND_SCHEMA, TRUNK_THIN, TRUNK_THICK, trunkCover, FT_PER_MI, SQ_FT } from "./encounter.mjs";
 import { num, cleanPins, movedPins, cleanLines, cleanPaint, cleanHexes, gatesOf, outside, costRects, sunTimes, darknessAt, entrySquare, partySpots, openSpot } from "./rules.mjs";
+import { startPins } from "./pins.mjs";
 
 const ID = "lythara-survey-sheet";
 const IMAGE_DIR = "assets/map-tools";
@@ -1229,6 +1230,7 @@ async function placeMembers(scene, mode = "middle") {
 
 /* ---------- start ---------- */
 Hooks.once("init", () => {
+  startPins();
   game.settings.register(ID, "world", { scope: "world", config: false, type: Object, default: WORLD_DEFAULT });
   game.settings.register(ID, "sheetNav", { name: "Show sheets in the navigation bar", hint: "Off keeps the bar to the World Map and the active sheet; sheets stay in the Overland Sheets folder of the Scenes tab.", scope: "world", config: true, type: Boolean, default: false, onChange: () => { if (isActiveGM()) organizeSheets().catch(e => ui.notifications.error(e.message)); } });
   game.settings.register(ID, "survey", { scope: "world", config: false, type: Object, default: null });

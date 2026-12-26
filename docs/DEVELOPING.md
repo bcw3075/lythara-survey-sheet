@@ -14,6 +14,7 @@ How the code works and why it is built this way, for anyone changing it. User-fa
 | `scripts/key.mjs` | The map key's squares of ground and lines, and `INK`, the colours of the lines over a sheet | no |
 | `scripts/encounter.mjs` | Encounter maps: `planEncounter` (pure data), `squareCosts`, `readPlan` (a plan as plain data), `parseNotes`, `drawEncounter` (canvas) | no |
 | `scripts/rules.mjs` | The rules main.mjs works by that need no Foundry: checks on pasted data, where gates go, daylight, terrain rectangles, where a party can stand | no |
+| `scripts/pins.mjs` | Points out a journal page's pin on the viewed map (`startPins`) | yes |
 | `scripts/explore.mjs` | Exploration carry-over between scenes (FogExploration) | yes |
 | `scripts/main.mjs` | Everything Foundry: settings, hooks, sheets, pins, gates, party sync, tools, dialogs, encounter scenes, API | yes |
 | `tools/build-sheet.py` | Copies the shared files into the companion web page between `/*SHARED-BEGIN*/` and `/*SHARED-END*/` | — |
@@ -81,6 +82,16 @@ Picked hexes plus a 3-mile margin, at 150 px per mile, capped near 16,000 px (We
 **What the GM sets by hand stays:** a pin's name and "players know it" reach its journal when the pin is made and when `applySheet` brings a change of them, never on a redraw. Renaming a sheet renames its World Map pin, journal and gates; deleting it removes them, but a journal the GM has written in stays.
 
 **Exploration** is one image per account and scene, so carrying it round is a round trip: a cell counts as seen when its centre is, and is painted as whole pixels. Anything looser grows a little on every carry (`tools/test/explore.js`).
+
+## Finding a page's pin (0.26.0)
+The GM asked for it (2026-12-26): with 22 pins on one map, "finding that on the map is a nightmare. And it's just going to get worse with bigger maps." Foundry's own "Jump to Pin" (right-click a page in a journal's list) works, but by hand, one pin at a time, and always zooms in.
+- **When:** `renderJournalEntrySheet` on a first draw, a forced draw or a changed page, and a press in the journal's list (with all pages shown, or on the page already open, a press draws nothing, so the window is listened to as well). A plain redraw, after an edit say, does nothing.
+- **Which pins** (`pinsOf`): the page's own on the viewed scene, all of them. A page with none falls back to the pins of the whole journal, but only when the journal was just opened. No pin here: nothing happens, and nothing is said. Matched by id, never by number or name.
+- **Moving the map:** only when none of the pins can be seen, which counts a pin under a window or the sidebar as unseen (`document.elementFromPoint`). `clearSpot` finds the open spot nearest the middle; the zoom stays.
+- **The mark** is a picture of its own on `canvas.controls`, sized in screen pixels, so it is as easy to find on a map zoomed far out. The pin, its saved data and other modules' pin styling are never touched. It must not rest on colour alone: size, a dark-edged ring and three pulses, then it holds still until the page is left. Photosensitive mode gets no pulse.
+- **Who:** only the client that opened the page; nothing is sent or saved. `Note#isVisible`, Foundry's own rule, decides first, so a player is never pointed at a pin they can't see, and the map doesn't move for it either.
+- **Not when** the page was opened from its own pin (`activateNote`), or shown to the players by the GM (the `showEntry` message): their maps must not jump.
+- Each person can switch it off: the client setting `findPins`.
 
 ## Encounter maps
 - **Input:** `encounterInput` builds a survey slice 1.5 mi around the spot, plus the world's seed, paint, lines and pins. `planEncounter` reads terrain with the same warp the sheet uses, adds close-range raggedness, and uses bicubic heights (bilinear left visible creases in the shading).
@@ -158,7 +169,7 @@ Picked hexes plus a 3-mile margin, at 150 px per mile, capped near 16,000 px (We
 
 ## Testing
 - **Local:** `tools/test/` (see its README) renders encounter maps in headless Chromium from sheet exports kept in the git-ignored `tools/test/data/`. Check every terrain, season, and each slider at both ends, at full view and close up. `node tools/test/read.js` checks the map read on every known spot.
-- **With no private data or browser:** `node tools/test/unit.mjs` (notes, Extend, gates, water, placement, on a made-up world) and `node tools/test/party.mjs` (party token, pins, gates, sheets and darkness, on a small stand-in for Foundry). `node tools/test/sheets.mjs` draws sheets and presses the window's buttons in Chromium on the same stand-in. `node tools/test/explore.js` carries exploration round in Chromium.
+- **With no private data or browser:** `node tools/test/unit.mjs` (notes, Extend, gates, water, placement, on a made-up world) and `node tools/test/party.mjs` (party token, pins, gates, sheets and darkness, on a small stand-in for Foundry). `node tools/test/sheets.mjs` draws sheets and presses the window's buttons in Chromium on the same stand-in. `node tools/test/pins.mjs` (needs PIXI 7, see its head) opens journal pages on a stand-in map. `node tools/test/explore.js` carries exploration round in Chromium.
 - **In Foundry, after installing:** use the real buttons and clicks. Check as GM and as a player in a second tab, run an ordinary build as a regression test, and check land parity after land changes.
 
 ## Releasing

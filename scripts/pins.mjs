@@ -1,0 +1,85 @@
+/* Finding a page's pin: opening a journal page makes its pin on the viewed map stand out, only on the screen of the person who
+   opened it, until the page is left. Drawn as a picture of its own above the map, so the pin itself, its saved settings and any
+   module that styles pins are never touched. Size, a two-tone ring and movement carry it as well as the colour. */
+import { pinsOf, clearSpot } from "./rules.mjs";
+const ID = "lythara-survey-sheet", SETTING = "findPins";
+const YELLOW = 0xffd21f, DARK = 0x1a1208;
+const BEAT = 900, BEATS = 3, REACH = 24;   /* one pulse in ms, how many, and how much of a pin must be clear of windows to count as seen, in screen px */
+let open = null;      /* the page being pointed out: { app, entryId, pageId, opened } */
+let marks = [];       /* what is drawn for it */
+let skip = null;      /* a page about to open that needs no pointing out: opened from its own pin, or shown by someone else */
+let started = 0, timer = null;
+
+/* ---------- which pin ---------- */
+const here = want => pinsOf(canvas.scene?.notes.contents ?? [], want).filter(doc => doc.object?.isVisible);   /* Foundry's own rule for who sees a pin: never point at one this person can't see */
+const onScreen = doc => canvas.stage.worldTransform.apply({ x: doc.x, y: doc.y });
+/* nothing lies over this point of the map: no window, no sidebar */
+const bare = (x, y) => document.elementFromPoint(x, y) === canvas.app.view;
+const clear = r => (x, y) => bare(x, y) && [[r, 0], [-r, 0], [0, r], [0, -r]].every(([i, j]) => bare(x + i, y + j));
+
+function pointOut(want, { move = false } = {}) {
+  wipe();
+  if (!canvas.ready || !game.settings.get(ID, SETTING)) return;
+  const docs = here(want); if (!docs.length) return;
+  started = performance.now(); marks = docs.map(draw); canvas.app.ticker.add(tick); tick();
+  const seen = clear(REACH), at = docs.map(onScreen);
+  if (!move || at.some(p => seen(p.x, p.y))) return;
+  /* none of its pins can be seen: bring the one nearest the middle to a spot no window covers, at the zoom the map has */
+  const view = { width: window.innerWidth, height: window.innerHeight }, s = canvas.stage.scale.x;
+  const far = p => Math.hypot(p.x - view.width / 2, p.y - view.height / 2), doc = docs[at.indexOf(at.reduce((a, b) => far(b) < far(a) ? b : a))];
+  const spot = clearSpot(view, clear(70)) ?? { x: view.width / 2, y: view.height / 2 };
+  canvas.animatePan({ x: doc.x - (spot.x - view.width / 2) / s, y: doc.y - (spot.y - view.height / 2) / s, duration: 500 });
+}
+
+/* ---------- how it looks ---------- */
+function draw(doc) {
+  const box = new PIXI.Container(), wave = new PIXI.Graphics(), ring = new PIXI.Graphics(), icon = new PIXI.Sprite(doc.object.controlIcon.icon.texture);
+  icon.anchor.set(.5); icon.tint = doc.texture.tint ?? 0xffffff; box.eventMode = "none"; box.addChild(wave, ring, icon); canvas.controls.addChild(box);
+  return { doc, box, wave, ring, icon, size: 0 };
+}
+function tick() {
+  const s = canvas.stage.scale.x, t = performance.now() - started, still = game.settings.get("core", "photosensitiveMode") || t > BEAT * BEATS, beat = still ? 0 : (t % BEAT) / BEAT;
+  for (const m of marks) {
+    const { doc, box, wave, ring, icon } = m;
+    box.visible = !!doc.object?.visible; if (!box.visible) continue;   /* deleted, dragged or out of this person's sight */
+    box.position.set(doc.x, doc.y); box.scale.set(1 / s);   /* everything inside is in screen px, so it is as easy to see on a map zoomed far out */
+    const size = Math.round(Math.max(52, doc.iconSize * s * 1.5)), r = size / 2 + 8;
+    if (size !== m.size) {
+      m.size = size; icon.width = icon.height = size;
+      ring.clear().beginFill(YELLOW, .55).drawCircle(0, 0, r).endFill().lineStyle(12, DARK, 1).drawCircle(0, 0, r).lineStyle(7, YELLOW, 1).drawCircle(0, 0, r);
+    }
+    const grow = 1 + .18 * Math.sin(Math.PI * beat); ring.scale.set(grow); icon.width = icon.height = size * grow;
+    wave.clear(); if (!still) wave.lineStyle(10, DARK, .6 * (1 - beat)).drawCircle(0, 0, r + 60 * beat).lineStyle(5, YELLOW, 1 - beat).drawCircle(0, 0, r + 60 * beat);
+  }
+}
+function wipe() {
+  canvas.app?.ticker.remove(tick);
+  for (const { box } of marks) if (!box.destroyed) box.destroy({ children: true });   /* the pictures belong to the pins and stay */
+  marks = [];
+}
+
+/* ---------- when ---------- */
+const chosen = (app, pageId, opened) => {
+  const entry = app.document; if (!entry || entry.pack) return;
+  const from = skip; skip = null; clearTimeout(timer);
+  open = { app, entryId: entry.id, pageId, opened };
+  if (from && from.entryId === entry.id && Date.now() - from.at < 3000) return wipe();
+  timer = setTimeout(() => { if (open?.app === app) pointOut(open, { move: true }); }, 80);   /* the window has taken its place by then */
+};
+export function startPins() {
+  game.settings.register(ID, SETTING, { name: "Point out a page's pin on the map", hint: "Opening a journal page makes its pin on the map you are looking at bigger and ringed in yellow until you leave the page, and slides the map over if the pin can't be seen. Only you see it.", scope: "client", config: true, type: Boolean, default: true, onChange: () => { if (open) pointOut(open); } });
+  Hooks.on("activateNote", note => { skip = { entryId: note.document.entryId, at: Date.now() }; });
+  /* a page someone shows to the players opens by itself: their map must not move */
+  Hooks.once("ready", () => { game.socket.on("showEntry", uuid => { const doc = foundry.utils.parseUuid(uuid); skip = { entryId: doc?.primaryId ?? doc?.id, at: Date.now() }; }); });
+  Hooks.on("renderJournalEntrySheet", (app, element, context, options) => {
+    if (!app.element.dataset.lssPins) {
+      app.element.dataset.lssPins = "1";
+      /* with all pages shown at once a press in the list only scrolls, and a press on the page already open draws nothing: both still ask "where is it?" */
+      app.element.addEventListener("click", ev => { const id = ev.target.closest?.('[data-action="goToHeading"]')?.closest("[data-page-id]")?.dataset.pageId; if (id) chosen(app, id, false); });
+    }
+    if (options.isFirstRender || options.force || options.pageChanged) chosen(app, app.pageId, !!(options.isFirstRender || options.force));
+  });
+  Hooks.on("closeJournalEntrySheet", app => { if (open?.app !== app) return; clearTimeout(timer); open = null; wipe(); });
+  Hooks.on("canvasTearDown", () => { wipe(); });
+  Hooks.on("canvasReady", () => { if (open) pointOut(open); });   /* another map with the page still open: show the pin there, but leave the view alone */
+}

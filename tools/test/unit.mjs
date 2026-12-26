@@ -296,4 +296,15 @@ test("windows: never with a corner on another's, a title bar down and right, alw
 test("terrain rectangles cover exactly the squares asked for, once", () => {
   const cols = 13, rows = 9, c = [...Array(cols * rows)].map((_, k) => (k * 7 + (k >> 3)) % 3); for (const want of [0, 1, 2]) { const got = new Uint8Array(cols * rows); for (const r of R.costRects(c, cols, rows, want)) for (let j = r.j; j < r.j + r.h; j++) for (let i = r.i; i < r.e; i++) got[j * cols + i]++; c.forEach((v, k) => assert.equal(got[k], v === want ? 1 : 0)); }
 });
+test("a page's pins: its own first, the journal's own only when the journal was opened, never another page's", () => {
+  const n = (id, entryId, pageId = null) => ({ id, entryId, pageId }), all = [n("a", "J", "p1"), n("b", "J", "p2"), n("c", "J", "p2"), n("d", "K"), n("e", "J"), n("f")], ids = w => R.pinsOf(all, w).map(x => x.id).join("");
+  assert.equal(ids({ entryId: "J", pageId: "p1", opened: true }), "a"); assert.equal(ids({ entryId: "J", pageId: "p2", opened: false }), "bc");
+  assert.equal(ids({ entryId: "J", pageId: "p3", opened: true }), "e"); assert.equal(ids({ entryId: "J", pageId: "p3", opened: false }), "");
+  assert.equal(ids({ entryId: "K", pageId: "k1", opened: true }), "d"); assert.equal(ids({ entryId: "L", pageId: null, opened: true }), "");
+});
+test("a clear spot: the middle when it is free, beside a window when it isn't, none when all is covered", () => {
+  const view = { width: 1600, height: 1000 }, win = (x, y) => !(x > 400 && x < 1200);
+  assert.deepEqual(R.clearSpot(view, () => true), { x: 800, y: 500 }); assert.equal(R.clearSpot(view, () => false), null);
+  const s = R.clearSpot(view, win); assert.ok(s.x === 400 || s.x === 1200); assert.equal(s.y, 500);
+});
 console.log(`unit: ${ran - failed} of ${ran} passed`); process.exit(failed ? 1 : 0);

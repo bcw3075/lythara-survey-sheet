@@ -1,0 +1,35 @@
+<!doctype html><meta charset="utf-8"><style>body{margin:0;overflow:hidden;font:14px sans-serif}canvas{position:absolute;inset:0}.win{position:absolute;background:#22201d;color:#eee;border:1px solid #888;border-radius:6px;padding:12px;box-sizing:border-box}.win b{font-size:18px}.toc{position:absolute;inset:44px auto 8px 8px;width:210px;overflow:hidden}.toc div{padding:4px}.toc .on{background:#5a3f12}.txt{position:absolute;inset:50px 14px 8px 236px;line-height:1.5}</style><body>
+<script src="/pixi.js"></script><script type="module">
+/* a small stand-in for the parts of Foundry pins.mjs touches: real PIXI, real windows, made-up notes */
+const on = {}; let photo = false, use = true;
+window.Hooks = { on: (h, f) => { (on[h] ??= []).push(f); }, once: (h, f) => { (on[h] ??= []).push(f); }, call: (h, ...a) => { for (const f of on[h] ?? []) if (f(...a) === false) throw new Error("a hook answered false: " + h); } };
+const sock = {}; let change = null;
+window.game = { settings: { register: (m, k, d) => { change = d.onChange; }, get: (m, k) => k === "photosensitiveMode" ? photo : use }, socket: { on: (e, f) => { sock[e] = f; } } };
+window.foundry = { utils: { parseUuid: u => { const p = u.split("."); return { primaryId: p[1], id: p.at(-1) }; } } };
+const app = new PIXI.Application({ resizeTo: window, antialias: true, resolution: devicePixelRatio, autoDensity: true, background: "#4c5a3a", preserveDrawingBuffer: true }); document.body.prepend(app.view);
+const stage = app.stage, ground = stage.addChild(new PIXI.Container()), layer = stage.addChild(new PIXI.Container()), controls = stage.addChild(new PIXI.Container());
+window.canvas = { ready: true, app, stage, controls, scene: null, pans: [], animatePan(o) { this.pans.push(o); this.look(o); }, look({ x, y, scale }) { stage.position.set(innerWidth / 2, innerHeight / 2); stage.pivot.set(x, y); if (scale) stage.scale.set(scale); app.render(); } };
+const { startPins } = await import("/scripts/pins.mjs"); startPins(); Hooks.call("ready");
+window.T = {
+  async scene({ map, notes }) {
+    if (canvas.scene) { Hooks.call("canvasTearDown", canvas); layer.removeChildren(); controls.removeChildren().forEach(c => c.destroy({ children: true })); }
+    if (map) { const s = new PIXI.Sprite(await PIXI.Assets.load(map.src)); s.position.set(map.x, map.y); s.width = s.height = map.size; ground.addChild(s); }
+    const contents = []; for (const n of notes) {
+      const tex = await PIXI.Texture.fromURL(n.src), icon = new PIXI.Sprite(tex); icon.anchor.set(.5); icon.width = icon.height = n.size ?? 50; icon.position.set(n.x, n.y); layer.addChild(icon);
+      contents.push({ entryId: "J", pageId: null, iconSize: n.size ?? 50, texture: { tint: 0xffffff }, ...n, object: { visible: !n.hidden, isVisible: !n.hidden, controlIcon: { icon } } });
+    }
+    canvas.scene = { notes: { contents } }; app.render(); Hooks.call("canvasReady", canvas);
+  },
+  /* a journal window as Foundry's: opened with first true, moved to another page without */
+  open(pageId, { first = false, force = first, chose = true, box, html = "", entryId = "J", pack = null } = {}) {
+    let el = document.querySelector(".win"); if (!el) { el = document.createElement("div"); el.className = "win"; document.body.append(el); this.app = { element: el }; first = true; }
+    if (box) Object.assign(el.style, { left: box[0] + "px", top: box[1] + "px", width: box[2] + "px", height: box[3] + "px" }); if (html) el.innerHTML = html;
+    Object.assign(this.app, { document: { id: entryId, pack }, pageId }); Hooks.call("renderJournalEntrySheet", this.app, el, {}, { isFirstRender: first, force, pageChanged: chose });
+  },
+  close() { Hooks.call("closeJournalEntrySheet", this.app); document.querySelector(".win")?.remove(); },
+  fromPin(i) { Hooks.call("activateNote", { document: canvas.scene.notes.contents[i] }, {}); }, shown(uuid) { sock.showEntry(uuid, false); }, redraw() { Hooks.call("renderJournalEntrySheet", this.app, this.app.element, {}, {}); },
+  set photo(v) { photo = v; }, set use(v) { use = v; change(); },
+  marks: () => controls.children.filter(c => c.visible).map(c => ({ x: c.x, y: c.y, w: Math.round(c.children[2].width * c.scale.x * stage.scale.x), wave: c.children[0].geometry.graphicsData.length > 0 })), at: i => { const n = canvas.scene.notes.contents[i], p = stage.worldTransform.apply({ x: n.x, y: n.y }); return [Math.round(p.x), Math.round(p.y)]; }, over: (x, y) => document.elementFromPoint(x, y) === app.view
+};
+window.ready = true;
+</script>

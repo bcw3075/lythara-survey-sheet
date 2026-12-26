@@ -155,3 +155,17 @@ export function openSpot(spot, taken = [], size = {}, view = {}, step = 36, near
   for (let i = 0; i < 40 && hit(at); i++) at = inside(at.left + step > maxL ? 0 : at.left + step, at.top + step > maxT ? 0 : at.top + step);
   return at;
 }
+
+/* ---------- finding a page's pin ---------- */
+/* the pins to point out for a page: its own; else, when the journal itself was just opened, the pins that stand for the whole journal.
+   Leafing on to a page with no pin points at nothing. */
+export function pinsOf(notes, { entryId, pageId, opened }) {
+  const mine = notes.filter(n => n.entryId === entryId), page = mine.filter(n => n.pageId && n.pageId === pageId);
+  return page.length || !opened ? page : mine.filter(n => !n.pageId);
+}
+/* the spot nearest the middle of the screen with nothing lying over it, or null when windows cover it all */
+export function clearSpot({ width, height }, free) {
+  const spots = []; for (let i = 1; i < 16; i++) for (let j = 1; j < 10; j++) spots.push({ x: Math.round(width * i / 16), y: Math.round(height * j / 10) });
+  const far = p => Math.hypot(p.x - width / 2, p.y - height / 2);
+  return spots.sort((a, b) => far(a) - far(b)).find(p => free(p.x, p.y)) ?? null;
+}
