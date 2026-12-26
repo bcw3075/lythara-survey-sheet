@@ -16,7 +16,7 @@ window.T = {
     if (map) { const s = new PIXI.Sprite(await PIXI.Assets.load(map.src)); s.position.set(map.x, map.y); s.width = s.height = map.size; ground.addChild(s); }
     const contents = []; for (const n of notes) {
       const tex = await PIXI.Texture.fromURL(n.src), icon = new PIXI.Sprite(tex); icon.anchor.set(.5); icon.width = icon.height = n.size ?? 50; icon.position.set(n.x, n.y); layer.addChild(icon);
-      contents.push({ entryId: "J", pageId: null, iconSize: n.size ?? 50, texture: { tint: 0xffffff }, ...n, object: { visible: !n.hidden, isVisible: !n.hidden, controlIcon: { icon } } });
+      contents.push({ entryId: "J", pageId: null, iconSize: n.size ?? 50, texture: { tint: 0xffffff }, ...n, object: { visible: !n.hidden && !n.kept, isVisible: !n.hidden, controlIcon: { icon } } });
     }
     canvas.scene = { notes: { contents } }; app.render(); Hooks.call("canvasReady", canvas);
   },
@@ -27,7 +27,7 @@ window.T = {
     Object.assign(this.app, { document: { id: entryId, pack }, pageId }); Hooks.call("renderJournalEntrySheet", this.app, el, {}, { isFirstRender: first, force, pageChanged: chose });
   },
   close() { Hooks.call("closeJournalEntrySheet", this.app); document.querySelector(".win")?.remove(); },
-  fromPin(i) { Hooks.call("activateNote", { document: canvas.scene.notes.contents[i] }, {}); }, shown(uuid) { sock.showEntry(uuid, false); }, redraw() { Hooks.call("renderJournalEntrySheet", this.app, this.app.element, {}, {}); },
+  fromPin(i) { Hooks.call("activateNote", { document: canvas.scene.notes.contents[i] }, {}); }, shown(uuid) { sock.showEntry(uuid, false); }, second(pageId) { this.two = { document: { id: "J", pack: null }, pageId, element: document.createElement("div") }; Hooks.call("renderJournalEntrySheet", this.two, this.two.element, {}, { isFirstRender: true, force: true, pageChanged: true }); }, closeSecond() { Hooks.call("closeJournalEntrySheet", this.two); }, redraw() { Hooks.call("renderJournalEntrySheet", this.app, this.app.element, {}, {}); },
   set photo(v) { photo = v; }, set use(v) { use = v; change(); },
   marks: () => controls.children.filter(c => c.visible).map(c => ({ x: c.x, y: c.y, w: Math.round(c.children[2].width * c.scale.x * stage.scale.x), wave: c.children[0].geometry.graphicsData.length > 0 })), at: i => { const n = canvas.scene.notes.contents[i], p = stage.worldTransform.apply({ x: n.x, y: n.y }); return [Math.round(p.x), Math.round(p.y)]; }, over: (x, y) => document.elementFromPoint(x, y) === app.view
 };

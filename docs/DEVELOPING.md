@@ -89,7 +89,9 @@ The GM asked for it (2026-12-26): with 22 pins on one map, "finding that on the 
 - **Which pins** (`pinsOf`): the page's own on the viewed scene, all of them. A page with none falls back to the pins of the whole journal, but only when the journal was just opened. No pin here: nothing happens, and nothing is said. Matched by id, never by number or name.
 - **Moving the map:** only when none of the pins can be seen, which counts a pin under a window or the sidebar as unseen (`document.elementFromPoint`). `clearSpot` finds the open spot nearest the middle; the zoom stays.
 - **The mark** is a picture of its own on `canvas.controls`, sized in screen pixels, so it is as easy to find on a map zoomed far out. The pin, its saved data and other modules' pin styling are never touched. It must not rest on colour alone: size, a dark-edged ring and three pulses, then it holds still until the page is left. Photosensitive mode gets no pulse.
-- **Who:** only the client that opened the page; nothing is sent or saved. `Note#isVisible`, Foundry's own rule, decides first, so a player is never pointed at a pin they can't see, and the map doesn't move for it either.
+- **Who:** only the client that opened the page; nothing is sent or saved. `Note#isVisible`, Foundry's own rule, decides first, so a player is never pointed at a pin they can't see, and the map doesn't move for it either. Pins they can't see are dropped before `pinsOf` chooses, so a hidden page pin doesn't show itself by silencing the journal's own pin.
+- **Several journals open:** the last page chosen is marked; closing it goes back to the page still open, with the map left alone.
+- The drawing runs in Foundry's own ticker: an error there would stop everything, so it catches its own.
 - **Not when** the page was opened from its own pin (`activateNote`), or shown to the players by the GM (the `showEntry` message): their maps must not jump.
 - Each person can switch it off: the client setting `findPins`.
 
