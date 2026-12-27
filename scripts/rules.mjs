@@ -169,3 +169,30 @@ export function clearSpot({ width, height }, free) {
   const far = p => Math.hypot(p.x - width / 2, p.y - height / 2);
   return spots.sort((a, b) => far(a) - far(b)).find(p => free(p.x, p.y)) ?? null;
 }
+
+/* ---------- crowded pins ---------- */
+/* Where each pin is drawn when several sit too close together to be read. pins: [{ x, y, w, above, below }], the most important first: the true spot
+   on the screen, and how far the picture with its label reaches from it. The first keeps its place; one that would lie over another, or over another's
+   true spot, moves to the nearest free place round its own spot, away from the middle of the crowd first. Returns the places in the same order, null
+   for one with no room within `reach`. Moving the map moves every place alike, so nothing jumps while panning. */
+export function fanOut(pins, reach = 170, gap = 5) {
+  const box = (p, at) => ({ l: at.x - p.w / 2 - gap, r: at.x + p.w / 2 + gap, t: at.y - p.above - gap, b: at.y + p.below + gap });
+  const over = (a, b) => a.l < b.r - gap && b.l < a.r - gap && a.t < b.b - gap && b.t < a.b - gap;
+  const holds = (b, p) => p.x > b.l && p.x < b.r && p.y > b.t && p.y < b.b;
+  const side = (a, b, c) => Math.sign((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
+  const cross = (a, b, c, d) => side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0;
+  /* a line to a true spot may not run under another pin's picture or label */
+  const under = (b, p, q) => { for (let i = 0; i <= 12; i++) if (holds(b, { x: p.x + (q.x - p.x) * i / 12, y: p.y + (q.y - p.y) * i / 12 })) return true; return false; };
+  const put = [];
+  return pins.map((p, i) => {
+    const near = pins.filter(o => Math.hypot(o.x - p.x, o.y - p.y) < reach), mx = near.reduce((s, o) => s + o.x, 0) / near.length, my = near.reduce((s, o) => s + o.y, 0) / near.length;
+    const out = Math.hypot(p.x - mx, p.y - my) > 1 ? Math.atan2(p.y - my, p.x - mx) : i * 2.4;
+    const fits = at => { const b = box(p, at), moved = at.x !== p.x || at.y !== p.y;
+      if (moved && holds({ l: b.l - 14, r: b.r + 14, t: b.t - 14, b: b.b + 14 }, p)) return false;   /* some of its line must show */
+      return !put.some(o => over(b, o.box) || (moved && (cross(p, at, o.pin, o.at) || under(o.box, p, at) && !holds(o.box, p))) || (o.moved && under(b, o.pin, o.at))) && (!i || !pins.some((o, j) => j !== i && holds(b, o))); };
+    let at = !i || fits(p) ? { x: p.x, y: p.y } : null;
+    for (let r = 30; !at && r <= reach; r += 10) for (let k = 0; k < 24 && !at; k++) { const a = out + Math.ceil(k / 2) * (k % 2 ? 1 : -1) * Math.PI / 12, q = { x: p.x + r * Math.cos(a), y: p.y + r * Math.sin(a) }; if (fits(q)) at = q; }
+    if (at) put.push({ pin: p, at, box: box(p, at), moved: at.x !== p.x || at.y !== p.y });
+    return at;
+  });
+}
