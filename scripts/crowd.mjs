@@ -17,9 +17,10 @@ function put(n) {
 function line(n) {
   const { zoom, show, dx, dy } = placed.get(n), want = show && (dx || dy);
   let g = n.children.find(c => c.lssLine);
-  if (!want) return void g?.clear();
-  if (!g) { g = n.addChildAt(new PIXI.Graphics(), 0); g.lssLine = true; g.eventMode = "none"; }
-  g.scale.set(1 / zoom); g.clear();
+  if (!want) { if (g?.lssLine !== "none") { g?.clear(); if (g) g.lssLine = "none"; } return; }
+  if (!g) { g = n.addChildAt(new PIXI.Graphics(), 0); g.eventMode = "none"; }
+  const key = `${zoom},${dx},${dy}`; if (g.lssLine === key) return;   /* a pan changes nothing */
+  g.lssLine = key; g.scale.set(1 / zoom); g.clear();
   for (const [width, color] of [[4, DARK], [1.8, PALE]]) g.lineStyle(width, color, 1).moveTo(0, 0).lineTo(dx, dy);
   g.lineStyle(1.8, DARK, 1).beginFill(PALE).drawCircle(0, 0, 4.5).endFill();
 }
@@ -28,9 +29,9 @@ export const keepPlace = n => { if (placed.has(n) && n.controlIcon && !n.destroy
 
 /** notes: the pins of this sheet that this person can see. kindOf(note): village, gate, ruin, camp or site. */
 export function layoutCrowd(notes, kindOf, zoom) {
-  const rank = n => RANK[kindOf(n)] ?? 5, pins = [...notes].sort((a, b) => rank(a) - rank(b));
+  const rank = n => RANK[kindOf(n)] ?? 5, pins = [...notes].sort((a, b) => rank(a) - rank(b) || (a.document.id < b.document.id ? -1 : 1));   /* by id, for the layer's own order changes */
   /* measured in screen px from the map's own corner, so panning changes nothing */
-  const boxes = pins.map(n => ({ x: n.document.x * zoom, y: n.document.y * zoom, w: Math.max(PIN_PX, (n.document.text ?? "").length * 8), above: PIN_PX / 2, below: PIN_PX / 2 + LABEL_PX + 4, stays: rank(n) === 0 }));
+  const boxes = pins.map(n => ({ x: n.document.x * zoom, y: n.document.y * zoom, w: Math.max(PIN_PX, (n.document.text || n.document.label || "").length * 8), above: PIN_PX / 2, below: PIN_PX / 2 + LABEL_PX + 4, stays: rank(n) === 0 }));
   let at;
   if (zoom >= FAN_FROM) { const key = JSON.stringify(boxes); if (key !== last.key) last = { key, at: fanOut(boxes) }; at = last.at; }
   else { const kept = []; at = boxes.map((p, i) => { const crowded = kept.some(o => Math.abs(p.x - o.x) < (p.w + o.w) / 2 && Math.abs(p.y - o.y) < p.above + p.below); if (crowded && !pins[i].hover) return null; kept.push(p); return p; }); }

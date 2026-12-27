@@ -905,7 +905,7 @@ function layoutPins() {
   if (!state?.frame) { if (hexLines && !hexLines.destroyed) { hexLines.clear(); linesDrawn = null; } return; }
   drawHexLines(canvas.stage.scale.x, state);
   const kinds = Object.fromEntries(world().pins.map(p => [p.id, p.kind]));
-  layoutCrowd(canvas.notes.placeables.filter(n => n.document.getFlag(ID, "pinId") && n.isVisible && n.controlIcon), n => kinds[n.document.getFlag(ID, "pinId")], canvas.stage.scale.x);
+  layoutCrowd(canvas.notes.placeables.filter(n => n.document.getFlag(ID, "pinId") && n.isVisible && n.visible && n.controlIcon), n => kinds[n.document.getFlag(ID, "pinId")], canvas.stage.scale.x);
 }
 let layoutQueued = false;
 function queueLayout() {
@@ -1288,6 +1288,7 @@ function wakeNotes() {
   Object.defineProperty(C, "layerOptions", { configurable: true, get: () => ({ ...options, name: CONTROL }) });
   try { layer.activate(); } finally { if (own) Object.defineProperty(C, "layerOptions", own); else delete C.layerOptions; }
 }
+Hooks.on("canvasReady", () => { if (ui.controls?.control?.name === CONTROL) wakeNotes(); });   /* another map opened with our group in hand */
 Hooks.on("getSceneControlButtons", controls => {
   if (!game.user.isGM) { if (controls.tokens?.tools && canvas.scene?.getFlag(ID, "state")?.frame) controls.tokens.tools.mapKey = keyTool(90); return; }   /* players find the key among their token tools, on a sheet */
   controls[CONTROL] = { name: CONTROL, title: "Maps", icon: "fa-solid fa-map-location-dot", layer: "notes", order: (controls.notes?.order ?? 10) + 0.5, activeTool: "select",

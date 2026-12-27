@@ -99,7 +99,7 @@ The GM asked for it (2026-12-26): with 22 pins on one map, "finding that on the 
 
 ## Crowded pins on a sheet (0.26.0)
 `crowd.mjs` draws a sheet's pins for the zoom; `fanOut` in `rules.mjs` is the placing, pure.
-- **Below zoom 1** (`FAN_FROM`; a mile is 150 screen px): the less important pins of a crowd wait, as before. **From zoom 1:** each is drawn beside the crowd with a thin line to a dot on its true spot. A village stays put. One with no room within 170 px still waits until you zoom in further.
+- **Below zoom 1** (`FAN_FROM`; a mile is 150 screen px): the less important pins of a crowd wait, as before. **From zoom 1:** each is drawn beside the crowd with a thin line to a dot on its true spot. A village stays put. One with no room within 170 px may go twice as far and let its line run under a neighbour: pins on one spot are never parted by zooming, so they must not wait for it.
 - **Only the picture and label move, inside the Note.** The document's x and y never change, and the click area is the picture's. The line is a child of the Note, so whatever hides the pin hides it; pins this person can't see are left out before placing, so a gap can't give one away.
 - **Dragging a moved pin** puts its true spot under the mouse, as Foundry reckons from the mouse, not from the picture.
 - Places are worked out from the map's corner, not the screen's, so panning never moves them. Foundry resets a label on every refresh; `keepPlace` moves it back in the same frame.

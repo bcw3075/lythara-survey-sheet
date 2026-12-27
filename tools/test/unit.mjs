@@ -319,7 +319,8 @@ test("crowded pins: the village stays, nothing overlaps or covers a true spot, n
 });
 test("crowded pins: a second village with a pin beside it stays too; no room gives null; none at all is fine", () => {
   const at = R.fanOut([pin(0, 0, true), pin(1000, 0, true), pin(1010, 5)]); assert.deepEqual(at[1], { x: 1000, y: 0 }); assert.ok(at[2]);
-  const many = R.fanOut(Array.from({ length: 40 }, () => pin(0, 0))); assert.ok(many.some(p => p === null) && many.some(Boolean)); assert.deepEqual(R.fanOut([]), []);
+  const same = R.fanOut(Array.from({ length: 6 }, () => pin(0, 0, false, 200))); assert.ok(same.every(Boolean), "six on one spot");
+  const many = R.fanOut(Array.from({ length: 150 }, () => pin(0, 0))); assert.ok(many.some(p => p === null) && many.some(Boolean)); assert.deepEqual(R.fanOut([]), []);
 });
 test("a sheet's own pin steps aside from the pins already there, no further than it must", () => {
   const c = { x: 100, y: 100 }; assert.deepEqual(R.asideSpot(c, [], 44), c); const at = R.asideSpot(c, [{ x: 100, y: 91 }], 44);
