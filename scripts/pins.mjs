@@ -1,10 +1,9 @@
 /* Finding a page's pin: opening a journal page makes its pin on the viewed map stand out, only on the screen of the person who
-   opened it, until the page is left. Drawn as a picture of its own above the map, so the pin itself, its saved settings and any
-   module that styles pins are never touched. Size, a two-tone ring and movement carry it as well as the colour. */
+   opened it, until the page is left. The glow is a picture of its own under the pins, so the pin itself, its saved settings and any
+   module that styles pins are never touched. */
 import { pinsOf, clearSpot } from "./rules.mjs";
 const ID = "lythara-survey-sheet", SETTING = "findPins";
-const YELLOW = 0xffd21f, DARK = 0x1a1208;
-const BEAT = 900, BEATS = 3, REACH = 24;   /* one pulse in ms, how many, and how much of a pin must be clear of windows to count as seen, in screen px */
+const BEAT = 900, BEATS = 3, REACH = 24, LEAST = 64;   /* one pulse in ms, how many, and how much of a pin must be clear of windows to count as seen; the smallest glow; in screen px */
 const open = new Map();   /* journal window -> the page it shows, { entryId, pageId, opened }; the last one chosen is pointed out */
 const last = () => [...open.values()].at(-1);
 let marks = [];       /* what is drawn for it */
@@ -37,26 +36,47 @@ function pointOut(want, { move = false } = {}) {
 }
 
 /* ---------- how it looks ---------- */
+/* A light behind the pin, in the pin's own shape with a soft round one under it. The pin keeps its size and the light lies under every pin and
+   label, so nothing beside it is covered (Rhea, 2026-12-27: the big ring "hides things around it"). */
+const PX = 128, PAD = 64;   /* the drawing the pin's shape is lit from: the picture's size in it, and the room round it for the light */
+const paper = size => { const c = document.createElement("canvas"); c.width = c.height = size; return [c, c.getContext("2d")]; };
+let round = null; const shapes = new WeakMap();   /* drawn once: the round light, and one for each pin picture */
+const usable = t => t?.baseTexture && !t.baseTexture.destroyed;
+function roundLight() {
+  if (usable(round)) return round;
+  const [c, g] = paper(256), f = g.createRadialGradient(128, 128, 0, 128, 128, 128);
+  for (const [at, colour] of [[0, "rgba(255,240,120,1)"], [.45, "rgba(255,226,50,.95)"], [.7, "rgba(255,190,0,.6)"], [1, "rgba(255,150,0,0)"]]) f.addColorStop(at, colour);
+  g.fillStyle = f; g.fillRect(0, 0, 256, 256); return round = PIXI.Texture.from(c);
+}
+/* null for a picture that can't be read (some compressed ones): the round light is enough then */
+function shapeLight(texture) {
+  const src = texture?.baseTexture?.resource?.source; if (!src) return null;
+  if (usable(shapes.get(src))) return shapes.get(src);
+  try {
+    const [c, g] = paper(PX + 2 * PAD), far = 4 * c.width, f = texture.frame, k = src.width / texture.baseTexture.width || 1;
+    g.shadowOffsetX = far;   /* the picture itself is drawn off the paper: only its light lands on it */
+    for (const [colour, blur, times] of [["#ffb000", 44, 2], ["#ffe135", 20, 3], ["#fffbd0", 7, 3]]) { g.shadowColor = colour; g.shadowBlur = blur; for (let n = 0; n < times; n++) g.drawImage(src, f.x * k, f.y * k, f.width * k, f.height * k, PAD - far, PAD, PX, PX); }
+    g.getImageData(0, 0, 1, 1);   /* throws for a picture from a site that keeps it to itself, before the map would */
+    const t = PIXI.Texture.from(c); shapes.set(src, t); return t;
+  } catch { return null; }
+}
 function draw(doc) {
-  const box = new PIXI.Container(), wave = new PIXI.Graphics(), ring = new PIXI.Graphics(), icon = new PIXI.Sprite(doc.object.controlIcon.icon.texture);
-  icon.anchor.set(.5); icon.tint = doc.texture.tint ?? 0xffffff; box.eventMode = "none"; box.addChild(wave, ring, icon); canvas.controls.addChild(box);
-  return { doc, box, wave, ring, icon, size: 0 };
+  const box = new PIXI.Container(), light = t => { const s = new PIXI.Sprite(t ?? PIXI.Texture.EMPTY); s.anchor.set(.5); return s; }, halo = light(roundLight()), shape = light(shapeLight(doc.object.controlIcon.icon.texture));
+  box.eventMode = "none"; box.zIndex = -1; box.addChild(halo, shape); canvas.notes.addChildAt(box, 0);
+  return { doc, box, halo, shape };
 }
 /* an error in here would stop the ticker, and with it everything Foundry draws */
 function tick() { try { drawMarks(); } catch (e) { wipe(); console.error(`${ID} | pins`, e); } }
 function drawMarks() {
-  const s = canvas.stage.scale.x, t = performance.now() - started, still = game.settings.get("core", "photosensitiveMode") || t > BEAT * BEATS, beat = still ? 0 : (t % BEAT) / BEAT;
-  for (const m of marks) {
-    const { doc, box, wave, ring, icon } = m; if (box.destroyed) continue;   /* a sheet draws its pins at one screen size, whatever size they are saved with */
+  const s = canvas.stage.scale.x, t = performance.now() - started, still = game.settings.get("core", "photosensitiveMode") || t > BEAT * BEATS, swell = still ? 0 : Math.sin(Math.PI * (t % BEAT) / BEAT);
+  for (const { doc, box, halo, shape } of marks) {
+    if (box.destroyed) continue;
     box.visible = !!doc.object?.visible; if (!box.visible) continue;   /* deleted, dragged or out of this person's sight */
-    const at = spotOf(doc); box.position.set(at.x, at.y); box.scale.set(1 / s);   /* everything inside is in screen px, so it is as easy to see on a map zoomed far out */
-    const size = Math.round(Math.max(52, doc.iconSize * (doc.object.controlIcon?.scale?.x ?? 1) * s * 1.5)), r = size / 2 + 8;
-    if (size !== m.size) {
-      m.size = size; icon.width = icon.height = size;
-      ring.clear().beginFill(YELLOW, .55).drawCircle(0, 0, r).endFill().lineStyle(12, DARK, 1).drawCircle(0, 0, r).lineStyle(7, YELLOW, 1).drawCircle(0, 0, r);
-    }
-    const grow = 1 + .18 * Math.sin(Math.PI * beat); ring.scale.set(grow); icon.width = icon.height = size * grow;
-    wave.clear(); if (!still) wave.lineStyle(10, DARK, .6 * (1 - beat)).drawCircle(0, 0, r + 60 * beat).lineStyle(5, YELLOW, 1 - beat).drawCircle(0, 0, r + 60 * beat);
+    const at = spotOf(doc); box.position.set(at.x, at.y); box.scale.set(1 / s);   /* everything inside is in screen px */
+    const size = doc.iconSize * (doc.object.controlIcon.scale?.x ?? 1) * s;   /* as drawn: a sheet draws its pins at one screen size, whatever size they are saved with */
+    halo.width = halo.height = Math.max(LEAST, size * 1.9) * (1 + .3 * swell);   /* never too small to find on a map zoomed far out */
+    shape.width = shape.height = size * (PX + 2 * PAD) / PX;
+    box.alpha = still ? 1 : .35 + .65 * swell;
   }
 }
 function wipe() {
@@ -75,7 +95,7 @@ const chosen = (app, pageId, opened) => {
   timer = setTimeout(() => { if (last() === want) pointOut(want, { move: true }); }, 80);   /* the window has taken its place by then */
 };
 export function startPins() {
-  game.settings.register(ID, SETTING, { name: "Point out a page's pin on the map", hint: "Opening a journal page makes its pin on the map you are looking at bigger and ringed in yellow until you leave the page, and slides the map over if the pin can't be seen. Only you see it.", scope: "client", config: true, type: Boolean, default: true, onChange: () => { if (open.size) pointOut(last()); } });
+  game.settings.register(ID, SETTING, { name: "Point out a page's pin on the map", hint: "Opening a journal page makes its pin on the map you are looking at glow yellow until you leave the page, and slides the map over if the pin can't be seen. Only you see it.", scope: "client", config: true, type: Boolean, default: true, onChange: () => { if (open.size) pointOut(last()); } });
   Hooks.on("activateNote", note => { skip = { entryId: note.document.entryId, at: Date.now() }; });
   /* a page someone shows to the players opens by itself: their map must not move */
   Hooks.once("ready", () => { game.socket.on("showEntry", uuid => { const doc = foundry.utils.parseUuid(uuid); skip = { entryId: doc?.primaryId ?? doc?.id, at: Date.now() }; }); });

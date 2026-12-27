@@ -7,15 +7,15 @@ const sock = {}; let change = null;
 window.game = { settings: { register: (m, k, d) => { change = d.onChange; }, get: (m, k) => k === "photosensitiveMode" ? photo : use }, socket: { on: (e, f) => { sock[e] = f; } } };
 window.foundry = { utils: { parseUuid: u => { const p = u.split("."); return { primaryId: p[1], id: p.at(-1) }; } } };
 const app = new PIXI.Application({ resizeTo: window, antialias: true, resolution: devicePixelRatio, autoDensity: true, background: "#4c5a3a", preserveDrawingBuffer: true }); document.body.prepend(app.view);
-const stage = app.stage, ground = stage.addChild(new PIXI.Container()), layer = stage.addChild(new PIXI.Container()), controls = stage.addChild(new PIXI.Container());
-window.canvas = { ready: true, app, stage, controls, scene: null, pans: [], animatePan(o) { this.pans.push(o); this.look(o); }, look({ x, y, scale }) { stage.position.set(innerWidth / 2, innerHeight / 2); stage.pivot.set(x, y); if (scale) stage.scale.set(scale); app.render(); } };
+const stage = app.stage, ground = stage.addChild(new PIXI.Container()), layer = stage.addChild(new PIXI.Container()), pinsIn = layer.addChild(new PIXI.Container()), controls = stage.addChild(new PIXI.Container());
+window.canvas = { ready: true, app, stage, controls, notes: layer, scene: null, pans: [], animatePan(o) { this.pans.push(o); this.look(o); }, look({ x, y, scale }) { stage.position.set(innerWidth / 2, innerHeight / 2); stage.pivot.set(x, y); if (scale) stage.scale.set(scale); app.render(); } };
 const { startPins } = await import("/scripts/pins.mjs"); startPins(); Hooks.call("ready");
 const { layoutCrowd, keepPlace } = await import("/scripts/crowd.mjs");
 window.T = {
   /* a sheet's pins built as Foundry builds them: a container at the true spot holding the picture and the label */
   async crowd(list) {
     const tex = await PIXI.Texture.fromURL("/pin.svg"), contents = []; this.crowded = list.map(n => {
-      const c = layer.addChild(new PIXI.Container()), icon = c.addChild(new PIXI.Container()), t = c.addChild(new PIXI.Text(n.name, { fontSize: 48 })); icon.icon = icon.addChild(new PIXI.Sprite(tex)); icon.icon.width = icon.icon.height = 180; icon.pivot.set(90, 90); t.anchor.set(.5, 0);
+      const c = pinsIn.addChild(new PIXI.Container()), icon = c.addChild(new PIXI.Container()), t = c.addChild(new PIXI.Text(n.name, { fontSize: 48 })); icon.icon = icon.addChild(new PIXI.Sprite(tex)); icon.icon.width = icon.icon.height = 180; icon.pivot.set(90, 90); t.anchor.set(.5, 0);
       const d = { entryId: "J", iconSize: 180, fontSize: 48, text: n.name, texture: { tint: 0xffffff }, ...n, object: c }; c.position.set(n.x, n.y); c.document = d; c.controlIcon = icon; c.tooltip = t; c.isVisible = true; contents.push(d); return c; });
     Hooks.call("canvasTearDown", canvas); canvas.scene = { notes: { contents } }; this.layout();
   },
@@ -23,10 +23,10 @@ window.T = {
   crowd2() { return this.crowded.map(c => ({ show: c.controlIcon.visible, x: c.x + c.controlIcon.x, y: c.y + c.controlIcon.y, label: c.x + c.tooltip.x, line: !!c.children.find(g => g.lssLine)?.geometry.graphicsData.length })); },
   refresh(i) { const c = this.crowded[i]; c.tooltip.position.set(0, 100); keepPlace(c); return this.crowd2()[i]; },
   async scene({ map, notes }) {
-    if (canvas.scene) { Hooks.call("canvasTearDown", canvas); layer.removeChildren(); controls.removeChildren().forEach(c => c.destroy({ children: true })); }
+    if (canvas.scene) { Hooks.call("canvasTearDown", canvas); pinsIn.removeChildren(); }
     if (map) { const s = new PIXI.Sprite(await PIXI.Assets.load(map.src)); s.position.set(map.x, map.y); s.width = s.height = map.size; ground.addChild(s); }
     const contents = []; for (const n of notes) {
-      const tex = await PIXI.Texture.fromURL(n.src), icon = new PIXI.Sprite(tex); icon.anchor.set(.5); icon.width = icon.height = n.size ?? 50; icon.position.set(n.x, n.y); layer.addChild(icon);
+      const tex = await PIXI.Texture.fromURL(n.src), icon = new PIXI.Sprite(tex); icon.anchor.set(.5); icon.width = icon.height = n.size ?? 50; icon.position.set(n.x, n.y); pinsIn.addChild(icon);
       contents.push({ entryId: "J", pageId: null, iconSize: n.size ?? 50, texture: { tint: 0xffffff }, ...n, object: { visible: !n.hidden && !n.kept, isVisible: !n.hidden, controlIcon: { icon } } });
     }
     canvas.scene = { notes: { contents } }; app.render(); Hooks.call("canvasReady", canvas);
@@ -40,7 +40,7 @@ window.T = {
   close() { Hooks.call("closeJournalEntrySheet", this.app); document.querySelector(".win")?.remove(); },
   fromPin(i) { Hooks.call("activateNote", { document: canvas.scene.notes.contents[i] }, {}); }, shown(uuid) { sock.showEntry(uuid, false); }, second(pageId) { this.two = { document: { id: "J", pack: null }, pageId, element: document.createElement("div") }; Hooks.call("renderJournalEntrySheet", this.two, this.two.element, {}, { isFirstRender: true, force: true, pageChanged: true }); }, closeSecond() { Hooks.call("closeJournalEntrySheet", this.two); }, redraw() { Hooks.call("renderJournalEntrySheet", this.app, this.app.element, {}, {}); },
   set photo(v) { photo = v; }, set use(v) { use = v; change(); },
-  marks: () => controls.children.filter(c => c.visible).map(c => ({ x: c.x, y: c.y, w: Math.round(c.children[2].width * c.scale.x * stage.scale.x), wave: c.children[0].geometry.graphicsData.length > 0 })), at: i => { const n = canvas.scene.notes.contents[i], p = stage.worldTransform.apply({ x: n.x, y: n.y }); return [Math.round(p.x), Math.round(p.y)]; }, over: (x, y) => document.elementFromPoint(x, y) === app.view
+  marks: () => layer.children.filter(c => c !== pinsIn && c.visible).map(c => ({ x: c.x, y: c.y, w: Math.round(c.children[0].width * c.scale.x * stage.scale.x), shape: Math.round(c.children[1].width / 2 * c.scale.x * stage.scale.x), pulse: c.alpha < 1, under: layer.getChildIndex(c) < layer.getChildIndex(pinsIn) })), at: i => { const n = canvas.scene.notes.contents[i], p = stage.worldTransform.apply({ x: n.x, y: n.y }); return [Math.round(p.x), Math.round(p.y)]; }, over: (x, y) => document.elementFromPoint(x, y) === app.view
 };
 window.ready = true;
 </script>
