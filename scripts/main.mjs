@@ -1280,14 +1280,13 @@ const keyTool = order => ({ name: "mapKey", title: "Map key", icon: "fa-solid fa
 const CONTROL = "lythara";
 /* how a picking tool is used, said once each time it is picked up, not again when Foundry redraws the bar or the map; but said anew when another map needs other words */
 const told = new Map(), howTo = (tool, active, text) => { if (!active) told.delete(tool); else if (told.get(tool) !== text) { told.set(tool, text); ui.notifications.info(text); } };
-/* Foundry wakes a layer only from that layer's own group, and waking it by hand throws the bar over to that group: for the length of the call the
-   layer answers to our group's name, so the bar stays where it is */
-function wakeNotes() {
-  const layer = canvas.notes; if (!canvas.ready || layer.active) return;
-  const C = layer.constructor, own = Object.getOwnPropertyDescriptor(C, "layerOptions"), options = C.layerOptions;
-  Object.defineProperty(C, "layerOptions", { configurable: true, get: () => ({ ...options, name: CONTROL }) });
-  try { layer.activate(); } finally { if (own) Object.defineProperty(C, "layerOptions", own); else delete C.layerOptions; }
-}
+/* Foundry wakes a layer only from that layer's own group, and a layer that wakes (by hand, or when another map is drawn) throws the bar over to
+   that group. So while our group is in hand the notes layer answers to our group's name, and the bar stays where it is. */
+const wakeNotes = () => { if (canvas.ready && !canvas.notes.active) canvas.notes.activate(); };
+Hooks.once("setup", () => {
+  const C = CONFIG.Canvas.layers.notes.layerClass, own = Object.getOwnPropertyDescriptor(C, "layerOptions")?.get; if (!own) return;
+  Object.defineProperty(C, "layerOptions", { configurable: true, get() { const o = own.call(this); return ui.controls?.control?.name === CONTROL ? { ...o, name: CONTROL } : o; } });
+});
 Hooks.on("canvasReady", () => { if (ui.controls?.control?.name === CONTROL) wakeNotes(); });   /* another map opened with our group in hand */
 Hooks.on("getSceneControlButtons", controls => {
   if (!game.user.isGM) { if (controls.tokens?.tools && canvas.scene?.getFlag(ID, "state")?.frame) controls.tokens.tools.mapKey = keyTool(90); return; }   /* players find the key among their token tools, on a sheet */

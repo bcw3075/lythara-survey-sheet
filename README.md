@@ -20,7 +20,7 @@ The PF2e party actor's token is the party's position at both scales. On the Worl
 Open a page from the sidebar, a journal's list or a link, and its pin on the map you are looking at grows and gets a yellow ring until you leave the page. If the pin can't be seen, the map slides over to it. Only you see this. Each person can turn it off in the module settings ("Point out a page's pin on the map").
 
 ## Pins that stand close together
-Zoomed in on a sheet, crowded pins spread out, each with a thin line to a dot on its true spot. Zoomed out, the less important ones wait. Drag a pin and its true spot goes where you let go.
+Zoomed in on a sheet, crowded pins spread out, each with a thin line to a dot on its true spot. Zoomed out, the less important ones wait. Drag a pin and its true spot goes where you let go (hold Shift to place it exactly).
 
 ## Developing
 How the code works and why: [docs/DEVELOPING.md](docs/DEVELOPING.md).
