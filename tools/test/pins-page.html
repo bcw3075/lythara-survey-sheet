@@ -10,7 +10,18 @@ const app = new PIXI.Application({ resizeTo: window, antialias: true, resolution
 const stage = app.stage, ground = stage.addChild(new PIXI.Container()), layer = stage.addChild(new PIXI.Container()), controls = stage.addChild(new PIXI.Container());
 window.canvas = { ready: true, app, stage, controls, scene: null, pans: [], animatePan(o) { this.pans.push(o); this.look(o); }, look({ x, y, scale }) { stage.position.set(innerWidth / 2, innerHeight / 2); stage.pivot.set(x, y); if (scale) stage.scale.set(scale); app.render(); } };
 const { startPins } = await import("/scripts/pins.mjs"); startPins(); Hooks.call("ready");
+const { layoutCrowd, keepPlace } = await import("/scripts/crowd.mjs");
 window.T = {
+  /* a sheet's pins built as Foundry builds them: a container at the true spot holding the picture and the label */
+  async crowd(list) {
+    const tex = await PIXI.Texture.fromURL("/pin.svg"), contents = []; this.crowded = list.map(n => {
+      const c = layer.addChild(new PIXI.Container()), icon = c.addChild(new PIXI.Container()), t = c.addChild(new PIXI.Text(n.name, { fontSize: 48 })); icon.icon = icon.addChild(new PIXI.Sprite(tex)); icon.icon.width = icon.icon.height = 180; icon.pivot.set(90, 90); t.anchor.set(.5, 0);
+      const d = { entryId: "J", iconSize: 180, fontSize: 48, text: n.name, texture: { tint: 0xffffff }, ...n, object: c }; c.position.set(n.x, n.y); c.document = d; c.controlIcon = icon; c.tooltip = t; c.isVisible = true; contents.push(d); return c; });
+    Hooks.call("canvasTearDown", canvas); canvas.scene = { notes: { contents } }; this.layout();
+  },
+  layout() { layoutCrowd(this.crowded.filter(c => c.isVisible), c => c.document.kind, stage.scale.x); app.render(); return this.crowd2(); },
+  crowd2() { return this.crowded.map(c => ({ show: c.controlIcon.visible, x: c.x + c.controlIcon.x, y: c.y + c.controlIcon.y, label: c.x + c.tooltip.x, line: !!c.children.find(g => g.lssLine)?.geometry.graphicsData.length })); },
+  refresh(i) { const c = this.crowded[i]; c.tooltip.position.set(0, 100); keepPlace(c); return this.crowd2()[i]; },
   async scene({ map, notes }) {
     if (canvas.scene) { Hooks.call("canvasTearDown", canvas); layer.removeChildren(); controls.removeChildren().forEach(c => c.destroy({ children: true })); }
     if (map) { const s = new PIXI.Sprite(await PIXI.Assets.load(map.src)); s.position.set(map.x, map.y); s.width = s.height = map.size; ground.addChild(s); }

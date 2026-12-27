@@ -5,7 +5,8 @@ import { classifyImage, surveyToPng, surveyFromPng, surveySlice, makeSliceReader
 import { FLOW_FILE, flowFromPng, flowKey, flowToPng, streamsIn, worldFlow, worldReader } from "./flow.mjs";
 import { harvestScene, restoreScene, growExplored, syncExploration, exploredArea } from "./explore.mjs";
 import { planEncounter, drawEncounter, parseNotes, streamFt, squareCosts, readPlan, readLand as landOfPlan, LAND_SCHEMA, TRUNK_THIN, TRUNK_THICK, trunkCover, FT_PER_MI, SQ_FT } from "./encounter.mjs";
-import { num, cleanPins, movedPins, cleanLines, cleanPaint, cleanHexes, gatesOf, outside, costRects, sunTimes, darknessAt, entrySquare, partySpots, openSpot } from "./rules.mjs";
+import { num, cleanPins, movedPins, cleanLines, cleanPaint, cleanHexes, gatesOf, outside, costRects, sunTimes, darknessAt, entrySquare, partySpots, openSpot, asideSpot } from "./rules.mjs";
+import { layoutCrowd, keepPlace } from "./crowd.mjs";
 import { startPins } from "./pins.mjs";
 
 const ID = "lythara-survey-sheet";
@@ -317,9 +318,10 @@ Hooks.on("createToken", (tok, opts) => {   /* a member arriving on a sheet throu
 async function linkOnMap(scene, frame, g) {
   const map = game.scenes.get(g.meta.sceneId); if (!map) return;
   const c = g.toMap({ x: (frame.x0 + frame.x1) / 2, y: (frame.y0 + frame.y1) / 2 });
+  const at = asideSpot(c, map.notes.contents, 44);   /* not on top of a pin that is there already */
   const entry = await JournalEntry.create({ name: scene.name, folder: (await pinFolder()).id, ownership: { default: 0 }, flags: { [ID]: { managed: true, sheet: scene.id } },
     pages: [{ name: scene.name, type: "text", text: { content: linkText(scene), format: 1 } }] });
-  await map.createEmbeddedDocuments("Note", [{ x: Math.round(c.x), y: Math.round(c.y), entryId: entry.id, text: scene.name, global: true, iconSize: 32, fontSize: 12, textColor: "#ffffff", texture: { src: `modules/${ID}/icons/site.svg` }, flags: { [ID]: { sheet: scene.id }, "more-pin-options": PIN_STYLE } }]);
+  await map.createEmbeddedDocuments("Note", [{ x: Math.round(at.x), y: Math.round(at.y), entryId: entry.id, text: scene.name, global: true, iconSize: 32, fontSize: 12, textColor: "#ffffff", texture: { src: `modules/${ID}/icons/site.svg` }, flags: { [ID]: { sheet: scene.id }, "more-pin-options": PIN_STYLE } }]);
 }
 
 /** The world's lines with every creek's and river's height along its whole course (streamProfiles), so each sheet and encounter map it
@@ -853,8 +855,7 @@ class SheetPanel extends PlacedWindow {
   }
 }
 
-/* ---------- pins keep one screen size, and crowded minor pins wait until you zoom in ---------- */
-const PIN_PX = 48, LABEL_PX = 15, RANK = { village: 0, gate: 1, ruin: 2, camp: 3, site: 4 };
+/* ---------- a sheet's lines and pins, drawn for the zoom ---------- */
 let hexLines = null, lineCache = null, linesDrawn = null;
 /* the lines are drawn again when the zoom changes or something they show does, not on every step of a pan */
 const redrawLines = () => { linesDrawn = null; queueLayout(); };
@@ -904,21 +905,7 @@ function layoutPins() {
   if (!state?.frame) { if (hexLines && !hexLines.destroyed) { hexLines.clear(); linesDrawn = null; } return; }
   drawHexLines(canvas.stage.scale.x, state);
   const kinds = Object.fromEntries(world().pins.map(p => [p.id, p.kind]));
-  const rank = n => RANK[kinds[n.document.getFlag(ID, "pinId")]] ?? 5;
-  const zoom = canvas.stage.scale.x, kept = [];
-  const notes = canvas.notes.placeables.filter(n => n.document.getFlag(ID, "pinId") && n.isVisible && n.controlIcon);
-  for (const n of notes.sort((a, b) => rank(a) - rank(b))) {
-    const d = n.document, t = n.tooltip;
-    n.controlIcon.scale.set(PIN_PX / (d.iconSize * zoom));
-    if (t) { t.scale.set(LABEL_PX / (d.fontSize * zoom)); t.position.set(0, (PIN_PX / 2 + 2) / zoom); }
-    const p = canvas.stage.worldTransform.apply({ x: d.x, y: d.y }), w = Math.max(PIN_PX, d.text.length * 8);
-    const box = { x: p.x - w / 2, y: p.y - PIN_PX / 2, w, h: PIN_PX + LABEL_PX + 4 };
-    const crowded = kept.some(o => box.x < o.x + o.w && o.x < box.x + box.w && box.y < o.y + o.h && o.y < box.y + box.h);
-    const show = !crowded || n.hover;
-    n.controlIcon.visible = show;
-    if (t) t.visible = show;
-    if (show) kept.push(box);
-  }
+  layoutCrowd(canvas.notes.placeables.filter(n => n.document.getFlag(ID, "pinId") && n.isVisible && n.controlIcon), n => kinds[n.document.getFlag(ID, "pinId")], canvas.stage.scale.x);
 }
 let layoutQueued = false;
 function queueLayout() {
@@ -926,6 +913,7 @@ function queueLayout() {
   layoutQueued = true;
   requestAnimationFrame(() => { layoutQueued = false; layoutPins(); drawPicked(); });
 }
+Hooks.on("refreshNote", keepPlace);
 Hooks.on("canvasReady", () => { linesDrawn = null; refreshPanel(); });
 /* a sheet drawn again, or a line or paint changed, by any GM: every page that shows the sheet draws its lines again */
 Hooks.on("updateScene", (scene, change) => { if (canvas.scene?.id === scene.id && change.flags?.[ID]) redrawLines(); });
@@ -1292,12 +1280,20 @@ const keyTool = order => ({ name: "mapKey", title: "Map key", icon: "fa-solid fa
 const CONTROL = "lythara";
 /* how a picking tool is used, said once each time it is picked up, not again when Foundry redraws the bar or the map; but said anew when another map needs other words */
 const told = new Map(), howTo = (tool, active, text) => { if (!active) told.delete(tool); else if (told.get(tool) !== text) { told.set(tool, text); ui.notifications.info(text); } };
+/* Foundry wakes a layer only from that layer's own group, and waking it by hand throws the bar over to that group: for the length of the call the
+   layer answers to our group's name, so the bar stays where it is */
+function wakeNotes() {
+  const layer = canvas.notes; if (!canvas.ready || layer.active) return;
+  const C = layer.constructor, own = Object.getOwnPropertyDescriptor(C, "layerOptions"), options = C.layerOptions;
+  Object.defineProperty(C, "layerOptions", { configurable: true, get: () => ({ ...options, name: CONTROL }) });
+  try { layer.activate(); } finally { if (own) Object.defineProperty(C, "layerOptions", own); else delete C.layerOptions; }
+}
 Hooks.on("getSceneControlButtons", controls => {
   if (!game.user.isGM) { if (controls.tokens?.tools && canvas.scene?.getFlag(ID, "state")?.frame) controls.tokens.tools.mapKey = keyTool(90); return; }   /* players find the key among their token tools, on a sheet */
   controls[CONTROL] = { name: CONTROL, title: "Maps", icon: "fa-solid fa-map-location-dot", layer: "notes", order: (controls.notes?.order ?? 10) + 0.5, activeTool: "select",
-    onChange: (ev, active) => { if (!active) { setPicking(false); setEncPlacing(false); told.clear(); } },
+    onChange: (ev, active) => { if (active) wakeNotes(); else { setPicking(false); setEncPlacing(false); told.clear(); } },
     tools: {
-      select: { name: "select", title: "Select and move pins", icon: "fa-solid fa-expand", order: 1 },
+      select: { name: "select", title: "Select and move pins", icon: "fa-solid fa-expand", order: 1, interaction: true, control: true },
       pickHexes: { name: "pickHexes", title: "Pick hexes for a sheet", icon: "fa-solid fa-draw-polygon", order: 8, onChange: (ev, active) => { setPicking(active); howTo("pick", active, !survey() ? "Survey the World Map first, in the Survey Sheet window." : isWorldMap(canvas.scene) ? "Click hexes on the World Map to pick them; click one again to drop it. Then make the sheet in the Survey Sheet window." : "Open the World Map to pick hexes."); } },
       fightHere: { name: "fightHere", title: "Fight here", icon: "fa-solid fa-khanda", button: true, order: 2, onChange: () => fightHere().catch(e => ui.notifications.error(e.message)) },
       encounterHere: { name: "encounterHere", title: "Encounter map on a spot", icon: "fa-solid fa-chess-board", order: 3, onChange: (ev, active) => { setEncPlacing(active); howTo("spot", active, "Click a spot on a sheet or the World Map to make an encounter map there."); } },

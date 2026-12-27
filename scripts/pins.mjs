@@ -14,7 +14,9 @@ let started = 0, timer = null;
 /* ---------- which pin ---------- */
 /* Foundry's own rule for who sees a pin comes first: never point at one this person can't see, nor let it stand in for one they can */
 const here = want => pinsOf((canvas.scene?.notes.contents ?? []).filter(doc => doc.object?.isVisible && doc.object.controlIcon?.icon), want);
-const onScreen = doc => canvas.stage.worldTransform.apply({ x: doc.x, y: doc.y });
+/* where the pin's picture is: in a crowd it is drawn beside its true spot (crowd.mjs) */
+const spotOf = doc => { const p = doc.object?.controlIcon?.position; return { x: doc.x + (p?.x ?? 0), y: doc.y + (p?.y ?? 0) }; };
+const onScreen = doc => canvas.stage.worldTransform.apply(spotOf(doc));
 /* nothing lies over this point of the map: no window, no sidebar */
 const bare = (x, y) => document.elementFromPoint(x, y) === canvas.app.view;
 const clear = r => (x, y) => bare(x, y) && [[r, 0], [-r, 0], [0, r], [0, -r]].every(([i, j]) => bare(x + i, y + j));
@@ -30,7 +32,8 @@ function pointOut(want, { move = false } = {}) {
   const view = { width: window.innerWidth, height: window.innerHeight }, s = canvas.stage.scale.x;
   const far = p => Math.hypot(p.x - view.width / 2, p.y - view.height / 2), doc = docs[at.indexOf(at.reduce((a, b) => far(b) < far(a) ? b : a))];
   const spot = clearSpot(view, clear(70)) ?? { x: view.width / 2, y: view.height / 2 };
-  canvas.animatePan({ x: doc.x - (spot.x - view.width / 2) / s, y: doc.y - (spot.y - view.height / 2) / s, duration: 500 });
+  const to = spotOf(doc);
+  canvas.animatePan({ x: to.x - (spot.x - view.width / 2) / s, y: to.y - (spot.y - view.height / 2) / s, duration: 500 });
 }
 
 /* ---------- how it looks ---------- */
@@ -44,10 +47,10 @@ function tick() { try { drawMarks(); } catch (e) { wipe(); console.error(`${ID} 
 function drawMarks() {
   const s = canvas.stage.scale.x, t = performance.now() - started, still = game.settings.get("core", "photosensitiveMode") || t > BEAT * BEATS, beat = still ? 0 : (t % BEAT) / BEAT;
   for (const m of marks) {
-    const { doc, box, wave, ring, icon } = m; if (box.destroyed) continue;
+    const { doc, box, wave, ring, icon } = m; if (box.destroyed) continue;   /* a sheet draws its pins at one screen size, whatever size they are saved with */
     box.visible = !!doc.object?.visible; if (!box.visible) continue;   /* deleted, dragged or out of this person's sight */
-    box.position.set(doc.x, doc.y); box.scale.set(1 / s);   /* everything inside is in screen px, so it is as easy to see on a map zoomed far out */
-    const size = Math.round(Math.max(52, doc.iconSize * s * 1.5)), r = size / 2 + 8;
+    const at = spotOf(doc); box.position.set(at.x, at.y); box.scale.set(1 / s);   /* everything inside is in screen px, so it is as easy to see on a map zoomed far out */
+    const size = Math.round(Math.max(52, doc.iconSize * (doc.object.controlIcon?.scale?.x ?? 1) * s * 1.5)), r = size / 2 + 8;
     if (size !== m.size) {
       m.size = size; icon.width = icon.height = size;
       ring.clear().beginFill(YELLOW, .55).drawCircle(0, 0, r).endFill().lineStyle(12, DARK, 1).drawCircle(0, 0, r).lineStyle(7, YELLOW, 1).drawCircle(0, 0, r);

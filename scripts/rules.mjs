@@ -171,8 +171,8 @@ export function clearSpot({ width, height }, free) {
 }
 
 /* ---------- crowded pins ---------- */
-/* Where each pin is drawn when several sit too close together to be read. pins: [{ x, y, w, above, below }], the most important first: the true spot
-   on the screen, and how far the picture with its label reaches from it. The first keeps its place; one that would lie over another, or over another's
+/* Where each pin is drawn when several sit too close together to be read. pins: [{ x, y, w, above, below, stays }], the most important first: the true spot
+   on the screen, and how far the picture with its label reaches from it. One that `stays` (a village) keeps its place unless another such pin has it; one that would lie over another, or over another's
    true spot, moves to the nearest free place round its own spot, away from the middle of the crowd first. Returns the places in the same order, null
    for one with no room within `reach`. Moving the map moves every place alike, so nothing jumps while panning. */
 export function fanOut(pins, reach = 170, gap = 5) {
@@ -189,10 +189,16 @@ export function fanOut(pins, reach = 170, gap = 5) {
     const out = Math.hypot(p.x - mx, p.y - my) > 1 ? Math.atan2(p.y - my, p.x - mx) : i * 2.4;
     const fits = at => { const b = box(p, at), moved = at.x !== p.x || at.y !== p.y;
       if (moved && holds({ l: b.l - 14, r: b.r + 14, t: b.t - 14, b: b.b + 14 }, p)) return false;   /* some of its line must show */
-      return !put.some(o => over(b, o.box) || (moved && (cross(p, at, o.pin, o.at) || under(o.box, p, at) && !holds(o.box, p))) || (o.moved && under(b, o.pin, o.at))) && (!i || !pins.some((o, j) => j !== i && holds(b, o))); };
-    let at = !i || fits(p) ? { x: p.x, y: p.y } : null;
+      return !put.some(o => over(b, o.box) || (moved && (cross(p, at, o.pin, o.at) || under(o.box, p, at) && !holds(o.box, p))) || (o.moved && under(b, o.pin, o.at))) && ((p.stays && !moved) || !pins.some((o, j) => j !== i && holds(b, o))); };
+    let at = fits(p) ? { x: p.x, y: p.y } : null;
     for (let r = 30; !at && r <= reach; r += 10) for (let k = 0; k < 24 && !at; k++) { const a = out + Math.ceil(k / 2) * (k % 2 ? 1 : -1) * Math.PI / 12, q = { x: p.x + r * Math.cos(a), y: p.y + r * Math.sin(a) }; if (fits(q)) at = q; }
     if (at) put.push({ pin: p, at, box: box(p, at), moved: at.x !== p.x || at.y !== p.y });
     return at;
   });
+}
+/* the free spot nearest c, at least `near` from everything taken: c itself, else round it in widening rings */
+export function asideSpot(c, taken, near) {
+  const free = p => !taken.some(o => Math.hypot(o.x - p.x, o.y - p.y) < near);
+  for (let r = 0; r <= near * 4; r += near / 2) for (let k = 0; k < (r ? 12 : 1); k++) { const p = { x: c.x + r * Math.cos(k * Math.PI / 6), y: c.y + r * Math.sin(k * Math.PI / 6) }; if (free(p)) return p; }
+  return { x: c.x, y: c.y };
 }

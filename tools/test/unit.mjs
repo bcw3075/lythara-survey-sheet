@@ -307,4 +307,22 @@ test("a clear spot: the middle when it is free, beside a window when it isn't, n
   assert.deepEqual(R.clearSpot(view, () => true), { x: 800, y: 500 }); assert.equal(R.clearSpot(view, () => false), null);
   const s = R.clearSpot(view, win); assert.ok(s.x === 400 || s.x === 1200); assert.equal(s.y, 500);
 });
+const pin = (x, y, stays, w = 90) => ({ x, y, w, above: 24, below: 43, stays: !!stays });
+test("crowded pins: the village stays, nothing overlaps or covers a true spot, no lines cross, lone pins don't move", () => {
+  const pins = [pin(0, 0, true), pin(137, -237), pin(24, -12), pin(37, -49), pin(55, -95), pin(111, -95), pin(126, -141), pin(900, 0)], at = R.fanOut(pins);
+  assert.ok(at.every(Boolean)); assert.deepEqual(at[0], { x: 0, y: 0 }); assert.deepEqual(at[7], { x: 900, y: 0 });
+  at.forEach((a, i) => at.forEach((b, j) => { if (i < j) assert.ok(Math.abs(a.x - b.x) >= (pins[i].w + pins[j].w) / 2 || Math.abs(a.y - b.y) >= 67, `${i} on ${j}`); }));
+  const side = (a, b, c) => Math.sign((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
+  at.forEach((a, i) => { if (a.x !== pins[i].x || a.y !== pins[i].y) pins.forEach((p, j) => { if (i !== j) assert.ok(!(Math.abs(p.x - a.x) < 45 && p.y > a.y - 24 && p.y < a.y + 43), `${i} covers the spot of ${j}`); }); });
+  for (let i = 0; i < at.length; i++) for (let j = i + 1; j < at.length; j++) assert.ok(!(side(pins[i], at[i], pins[j]) * side(pins[i], at[i], at[j]) < 0 && side(pins[j], at[j], pins[i]) * side(pins[j], at[j], at[i]) < 0), `${i} crosses ${j}`);
+  assert.deepEqual(R.fanOut(pins), at);
+});
+test("crowded pins: a second village with a pin beside it stays too; no room gives null; none at all is fine", () => {
+  const at = R.fanOut([pin(0, 0, true), pin(1000, 0, true), pin(1010, 5)]); assert.deepEqual(at[1], { x: 1000, y: 0 }); assert.ok(at[2]);
+  const many = R.fanOut(Array.from({ length: 40 }, () => pin(0, 0))); assert.ok(many.some(p => p === null) && many.some(Boolean)); assert.deepEqual(R.fanOut([]), []);
+});
+test("a sheet's own pin steps aside from the pins already there, no further than it must", () => {
+  const c = { x: 100, y: 100 }; assert.deepEqual(R.asideSpot(c, [], 44), c); const at = R.asideSpot(c, [{ x: 100, y: 91 }], 44);
+  assert.ok(Math.hypot(at.x - 100, at.y - 91) >= 44 && Math.hypot(at.x - 100, at.y - 100) <= 66);
+});
 console.log(`unit: ${ran - failed} of ${ran} passed`); process.exit(failed ? 1 : 0);

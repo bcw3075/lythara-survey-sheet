@@ -15,6 +15,7 @@ How the code works and why it is built this way, for anyone changing it. User-fa
 | `scripts/encounter.mjs` | Encounter maps: `planEncounter` (pure data), `squareCosts`, `readPlan` (a plan as plain data), `parseNotes`, `drawEncounter` (canvas) | no |
 | `scripts/rules.mjs` | The rules main.mjs works by that need no Foundry: checks on pasted data, where gates go, daylight, terrain rectangles, where a party can stand | no |
 | `scripts/pins.mjs` | Points out a journal page's pin on the viewed map (`startPins`) | yes |
+| `scripts/crowd.mjs` | A sheet's pins at one screen size, crowded ones spread out with lines (`layoutCrowd`) | yes |
 | `scripts/explore.mjs` | Exploration carry-over between scenes (FogExploration) | yes |
 | `scripts/main.mjs` | Everything Foundry: settings, hooks, sheets, pins, gates, party sync, tools, dialogs, encounter scenes, API | yes |
 | `tools/build-sheet.py` | Copies the shared files into the companion web page between `/*SHARED-BEGIN*/` and `/*SHARED-END*/` | — |
@@ -94,6 +95,16 @@ The GM asked for it (2026-12-26): with 22 pins on one map, "finding that on the 
 - The drawing runs in Foundry's own ticker: an error there would stop everything, so it catches its own.
 - **Not when** the page was opened from its own pin (`activateNote`), or shown to the players by the GM (the `showEntry` message): their maps must not jump.
 - Each person can switch it off: the client setting `findPins`.
+- On a sheet the mark takes its place and size from what is drawn (`controlIcon`), not from the saved pin: sheets draw every pin at one screen size, and move crowded ones.
+
+## Crowded pins on a sheet (0.26.0)
+`crowd.mjs` draws a sheet's pins for the zoom; `fanOut` in `rules.mjs` is the placing, pure.
+- **Below zoom 1** (`FAN_FROM`; a mile is 150 screen px): the less important pins of a crowd wait, as before. **From zoom 1:** each is drawn beside the crowd with a thin line to a dot on its true spot. A village stays put. One with no room within 170 px still waits until you zoom in further.
+- **Only the picture and label move, inside the Note.** The document's x and y never change, and the click area is the picture's. The line is a child of the Note, so whatever hides the pin hides it; pins this person can't see are left out before placing, so a gap can't give one away.
+- **Dragging a moved pin** puts its true spot under the mouse, as Foundry reckons from the mouse, not from the picture.
+- Places are worked out from the map's corner, not the screen's, so panning never moves them. Foundry resets a label on every refresh; `keepPlace` moves it back in the same frame.
+- **The Maps group wakes the notes layer itself** (`wakeNotes`): Foundry's `activate()` would switch the bar to its own Notes group. Its Select tool needs `interaction` and `control`, or no pin can be selected.
+- **A sheet's link pin steps aside** (`asideSpot`) from pins already on the World Map. Ones made earlier stay where they are.
 
 ## Encounter maps
 - **Input:** `encounterInput` builds a survey slice 1.5 mi around the spot, plus the world's seed, paint, lines and pins. `planEncounter` reads terrain with the same warp the sheet uses, adds close-range raggedness, and uses bicubic heights (bilinear left visible creases in the shading).
