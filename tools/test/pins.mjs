@@ -89,10 +89,10 @@ await test("the party on a sheet's crowd: it finds a place off every pin and nam
 });
 await test("the World Map's marker: as large beside the pins as it was set, aside with its name clear of theirs, and as Foundry had it when the setting is off", async () => {
   const l = [{ name: "Village", x: 1200, y: 1100, size: 32, font: 12 }, { name: "Region", x: 1200, y: 1109, size: 32, font: 12 }, { name: "Mine", x: 1380, y: 1135, size: 32, font: 12 }];
-  for (const z of [.12, .5, 1, 2]) { const a = await T(([l, z]) => T.world(l, 1200, 1112, z), [l, z]); assert.ok(Math.abs(a.k - 44 / 32) < 1e-6); assert.ok(a.line, "aside at " + z); assert.ok(!a.pins[0].line && a.pins[0].x === 1200);
+  for (const z of [.12, .5, 1, 2]) { const a = await T(([l, z]) => T.world(l, 1200, 1112, z), [l, z]); assert.ok(Math.abs(a.k - 44 / 32) < 1e-6); assert.ok(a.line, "aside at " + z); assert.ok(a.twin && Math.hypot(a.twin[0], a.twin[1]) < 1e-6 && Math.abs(a.twin[2] - 1) < 1e-6 && Math.abs(a.twin[3] - 1) < 1e-6, "over the fog " + JSON.stringify(a.twin)); assert.ok(!a.pins[0].line && a.pins[0].x === 1200);
     /* its drawing, 45 by 33, and its name, 96 wide from 29 to 43 under its middle, clear of every pin's picture (44) as drawn */
     for (const p of a.pins) { const dx = 1200 * z + a.pic[0] - p.x * z, dy = 1112 * z + a.pic[1] - p.y * z; assert.ok((Math.abs(dx) >= 44 || Math.abs(dy) >= 38) && (Math.abs(dx) >= 70 || dy + 29 >= 22 || dy + 43 <= -22), z + " " + JSON.stringify([dx, dy])); } }
-  assert.deepEqual((await T(() => T.giveBack(2))).map(v => Math.abs(Math.round(v * 1e6) / 1e6)), [1, 1, 0, 0, 0, 1]);
+  assert.deepEqual((await T(() => T.giveBack(2))).map(v => Math.abs(Math.round(v * 1e6) / 1e6)), [1, 1, 0, 0, 0, 1]); assert.equal(await T(() => T.twin()), null);
 });
 await test("a page's pin moved aside on any map: the glow is on its picture", async () => { const a = await own(1, byHand.map((n, i) => ({ ...n, pageId: "h" + i }))); await T(b => T.open("h1", { box: b }), corner); await rest(); const m = await marks(); assert.equal(m.length, 1); assert.ok(Math.abs(m[0].x - a[1].x) < .01 && Math.abs(m[0].y - a[1].y) < .01); });
 await browser.close(); server.close(); console.log(`pins: ${ran - failed} of ${ran} passed`); process.exit(failed ? 1 : 0);

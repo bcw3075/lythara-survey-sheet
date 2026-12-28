@@ -127,8 +127,12 @@ export function drawParty(t, zoom, k) {
   m.scale.set(px * f, py * f); m.position.set(c.x + o.x / zoom, c.y + o.y / zoom); pictures.set(m, { x: m.scale.x, y: m.scale.y, px, py });
   /* its frame, name and click area, shrunk round its middle and moved along; Foundry sets where it stands but not these two */
   t.scale.set(f); t.pivot.set(w / 2 * (1 - 1 / f) - o.x * u, h / 2 * (1 - 1 / f) - o.y * u);
-  for (const text of [t.nameplate, t.tooltip]) if (text) text.scale.set(own ? 1 : LABEL_PX * u / (text.style?.fontSize || 24));
-  /* a child of the token, so it shows and goes with it; it stops where the icon begins, for the icon lies under it */
+  for (const text of [t.nameplate, t.tooltip]) if (text) text.scale.set(own ? canvas.dimensions?.uiScale ?? 1 : LABEL_PX * u / (text.style?.fontSize || 24));
+  /* aside it may lie on ground the token doesn't see, where the fog covers its picture: the same picture once more on the token itself, which no fog covers. Whoever sees the token sees it */
+  let twin = t.children.find(c => c.lssTwin); const off = !!(o.x || o.y) && !!m.texture;
+  if (off && !twin) { twin = t.addChildAt(new PIXI.Sprite(m.texture), 0); twin.lssTwin = true; twin.eventMode = "none"; twin.anchor.set(.5); }
+  if (twin) { twin.visible = off; if (off) { twin.texture = m.texture; twin.tint = m.tint; twin.alpha = m.alpha; twin.rotation = m.rotation; twin.position.set(w / 2, h / 2); twin.scale.set(px, py); } }
+  /* a child of the token, so it shows and goes with it; it stops where the icon begins */
   let g = t.children.find(c => c.lssLine); const key = `${u},${o.x},${o.y}`;
   if (!o.x && !o.y) { if (g && g.lssLine !== "none") { g.clear(); g.lssLine = "none"; } return; }
   if (!g) { g = t.addChildAt(new PIXI.Graphics(), 0); g.eventMode = "none"; } if (g.lssLine === key) return;
@@ -163,8 +167,8 @@ export function layoutCrowd(notes, kindOf, zoom) {
   const boxes = pins.map(n => ({ x: n.document.x * zoom, y: n.document.y * zoom, w: Math.max(PIN_PX, (n.document.text || n.document.label || "").length * 8), above: PIN_PX / 2, below: PIN_PX / 2 + LABEL_PX + 4, stays: rank(n) === 0 }));
   let at;
   if (zoom >= FAN_FROM) { const key = JSON.stringify(boxes); if (key !== last.key) last = { key, at: fanOut(boxes) }; at = last.at; }
-  else { const kept = []; at = boxes.map((p, i) => { const crowded = kept.some(o => Math.abs(p.x - o.x) < (p.w + o.w) / 2 && Math.abs(p.y - o.y) < p.above + p.below); if (crowded && !pins[i].hover) return null; kept.push(p); return p; }); }
-  pins.forEach((n, i) => { const p = boxes[i], q = at[i]; placed.set(n, { zoom, box: q && { icon: PIN_PX, w: p.w, above: p.above, below: p.below }, show: !!q || !!n.hover, dx: q ? q.x - p.x : 0, dy: q ? q.y - p.y : 0 }); put(n); line(n); });
+  else { const kept = []; at = boxes.map((p, i) => { const crowded = kept.some(o => Math.abs(p.x - o.x) < (p.w + o.w) / 2 && Math.abs(p.y - o.y) < p.above + p.below); if (crowded && !pins[i].hover) return null; kept.push(p); return crowded ? { ...p, waits: true } : p; }); }
+  pins.forEach((n, i) => { const p = boxes[i], q = at[i]; placed.set(n, { zoom, box: q && !q.waits && { icon: PIN_PX, w: p.w, above: p.above, below: p.below }, show: !!q || !!n.hover, dx: q ? q.x - p.x : 0, dy: q ? q.y - p.y : 0 }); put(n); line(n); });
   /* a pin moved aside takes up its dot as well */
   return boxes.flatMap((p, i) => { const q = at[i], as = (c, w, above, below) => ({ x: c.x, y: c.y, w, above, below }); return !q ? [] : [as(q, p.w, p.above, p.below), ...(q.x !== p.x || q.y !== p.y ? [as(p, 12, 6, 6)] : [])]; });
 }

@@ -46,8 +46,10 @@ window.T = {
   async world(list, x, y, z) {
     await this.own(list); await this.party(x, y, z); const t = this.his, c = document.createElement("canvas"); c.width = c.height = 100; const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(34, 38, 33, 24); g.fillRect(15, 71, 70, 10);
     t.document = { getSize: () => ({ width: 60, height: 69 }) }; t.position.set(x - 30, y - 34.5); t.mesh = new PIXI.Sprite(PIXI.Texture.from(c)); t.mesh.position.set(x, y); const sizes = this.crowded.map(c => c.document.iconSize); layoutOwn(this.crowded, z, { sizes, times: 2 }); layoutParty(t, z, partyOnWorld(t, sizes), this.crowded);
-    return { k: t.mesh.scale.x * z, pic: [(t.mesh.x - x) * z, (t.mesh.y - y) * z], line: !!t.children.find(k => k.lssLine && k.lssLine !== "none"), pins: this.own2() };
+    return { k: t.mesh.scale.x * z, pic: [(t.mesh.x - x) * z, (t.mesh.y - y) * z], line: !!t.children.find(k => k.lssLine && k.lssLine !== "none"), pins: this.own2(), twin: this.twin(z) };
   },
+  /* the picture once more on the token, over the fog: how far it is from the one under the fog, in screen px, and their two sizes */
+  twin(z = 1) { const t = this.his, w = t.children.find(k => k.lssTwin); return w?.visible ? [(t.x + t.scale.x * (w.x - t.pivot.x) - t.mesh.x) * z, (t.y + t.scale.y * (w.y - t.pivot.y) - t.mesh.y) * z, w.scale.x * t.scale.x / t.mesh.scale.x, w.scale.y * t.scale.y / t.mesh.scale.y] : null; },
   giveBack(z) { const t = this.his; drawParty(t, z, null); return [t.mesh.scale.x, t.scale.x, t.pivot.x, t.pivot.y, t.mesh.x - t.center.x, t.nameplate.scale.x]; },
   crowd2() { return this.crowded.map(c => ({ show: c.controlIcon.visible, x: c.x + c.controlIcon.x, y: c.y + c.controlIcon.y, label: c.x + c.tooltip.x, line: !!c.children.find(g => g.lssLine)?.geometry.graphicsData.length })); },
   refresh(i) { const c = this.crowded[i]; c.tooltip.position.set(0, 100); keepPlace(c); return this.crowd2()[i]; },
