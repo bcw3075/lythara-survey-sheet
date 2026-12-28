@@ -35,9 +35,11 @@ export const keepPlace = n => { if (placed.has(n) && n.controlIcon && !n.destroy
    large beside the others as it was set. Only the picture and the label are touched. Foundry (and modules that style pins) put their place back now and
    then, but not their scale: each of the two that stands as we left it is reckoned from what it was before, anything else from what it is. */
 const OWN_PX = 22, PIN_MIN = 15, PIN_MAX = 35, NAME_MIN = 13, NAME_MAX = 18;   /* on the screen: the usual pin of a map; the others by their own size, none too small to click or in the way; names readable */
+/* on the World Map, where few places lie on much land, twice as large (Rhea, 2026-12-28: "for the overworld map, I think they need to be larger") */
+export const WORLD_TIMES = 2;
 const within = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 /* screen px to one map unit of this pin's own picture, and of its name. usual: the usual saved size here */
-const sizeOf = (n, usual) => { const d = n.document, k = within(d.iconSize * OWN_PX / usual, PIN_MIN, PIN_MAX) / d.iconSize, font = d.fontSize || 32; return { k, kn: within(font * k, NAME_MIN, NAME_MAX) / font }; };
+const sizeOf = (n, usual, times = 1) => { const d = n.document, k = within(d.iconSize * OWN_PX / usual, PIN_MIN, PIN_MAX) * times / d.iconSize, font = d.fontSize || 32; return { k, kn: within(font * k, NAME_MIN, NAME_MAX) / font }; };
 const base = new WeakMap();   /* picture or label -> what we set, { x, y, s }, and what it had, { px, py, ps } */
 function set(o, dx, dy, f, g = f) {   /* f: its place, g: its size */
   if (!o) return; const was = base.get(o), px = was && o.x === was.x ? was.px : o.x, py = was && o.y === was.y ? was.py : o.y, ps = was && o.scale.x === was.s ? was.ps : o.scale.x;
@@ -69,12 +71,13 @@ let lastOwn = { key: null, at: [] };
 /** Pins placed by hand: one size on the screen, and one whose picture or name lies on an earlier one's is drawn beside it with a line to its true spot.
     notes: the pins this person can see, the oldest first. on: false puts them all back. taken: a sheet's own pins as drawn, { x, y, w, above, below } in screen px from the map's
     corner; they come first. held: the copies under the mouse while pins are dragged, which only get the size.
-    sizes: the saved size of every such pin on the map, also those this person can't see, so that no pin changes size when another comes into sight. */
-export function layoutOwn(notes, zoom, { on = true, taken = [], held = [], sizes = [] } = {}) {
+    sizes: the saved size of every such pin on the map, also those this person can't see, so that no pin changes size when another comes into sight.
+    times: how much larger than elsewhere this map's pins are. */
+export function layoutOwn(notes, zoom, { on = true, taken = [], held = [], sizes = [], times = 1 } = {}) {
   if (!on) { for (const n of notes) if (placed.has(n)) placeOwn(n, zoom, 0, 0); return; }
   if (!notes.length && !held.length) return;
   const all = (sizes.length ? sizes : [...notes, ...held].map(n => n.document.iconSize)).slice().sort((a, b) => a - b), usual = all[all.length - 1 >> 1];
-  const still = taken.map(t => [{ x: t.x, y: t.y + (t.below - t.above) / 2, w: t.w * LEEWAY / 2, h: (t.above + t.below) * LEEWAY / 2 }]), size = new Map([...notes, ...held].map(n => [n, sizeOf(n, usual)])), boxes = notes.map(n => ({ n, ...ownBox(n, zoom, size.get(n)) }));
+  const still = taken.map(t => [{ x: t.x, y: t.y + (t.below - t.above) / 2, w: t.w * LEEWAY / 2, h: (t.above + t.below) * LEEWAY / 2 }]), size = new Map([...notes, ...held].map(n => [n, sizeOf(n, usual, times)])), boxes = notes.map(n => ({ n, ...ownBox(n, zoom, size.get(n)) }));
   for (const b of boxes) { const parts = partsOf(b.n, zoom, size.get(b.n)); b.fixed = !still.some(o => clash(o, parts)); if (b.fixed) still.push(parts); }
   boxes.sort((a, b) => b.fixed - a.fixed);   /* what stays has its place before the others look for theirs */
   const plain = [...taken.map(t => ({ ...t, fixed: true })), ...boxes.map(({ n, ...b }) => b)];

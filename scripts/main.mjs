@@ -6,7 +6,7 @@ import { FLOW_FILE, flowFromPng, flowKey, flowToPng, streamsIn, worldFlow, world
 import { harvestScene, restoreScene, growExplored, syncExploration, exploredArea } from "./explore.mjs";
 import { planEncounter, drawEncounter, parseNotes, streamFt, squareCosts, readPlan, readLand as landOfPlan, LAND_SCHEMA, TRUNK_THIN, TRUNK_THICK, trunkCover, FT_PER_MI, SQ_FT } from "./encounter.mjs";
 import { num, cleanPins, movedPins, cleanLines, cleanPaint, cleanHexes, gatesOf, outside, costRects, sunTimes, darknessAt, entrySquare, partySpots, openSpot, asideSpot } from "./rules.mjs";
-import { layoutCrowd, layoutOwn, keepPlace, drawParty, layoutParty, partyMoves } from "./crowd.mjs";
+import { layoutCrowd, layoutOwn, keepPlace, WORLD_TIMES, drawParty, layoutParty, partyMoves } from "./crowd.mjs";
 import { startPins } from "./pins.mjs";
 
 const ID = "lythara-survey-sheet";
@@ -911,7 +911,7 @@ const savedSizes = which => canvas.scene.notes.contents.filter(which).map(d => d
 function layoutPins() {
   if (!canvas?.ready) return;
   const state = canvas.scene?.getFlag(ID, "state");
-  if (!state?.frame) { if (hexLines && !hexLines.destroyed) { hexLines.clear(); linesDrawn = null; } return layoutOwn(seenPins(), canvas.stage.scale.x, { on: spread(), held: heldPins(), sizes: savedSizes(() => true) }); }
+  if (!state?.frame) { if (hexLines && !hexLines.destroyed) { hexLines.clear(); linesDrawn = null; } return layoutOwn(seenPins(), canvas.stage.scale.x, { on: spread(), held: heldPins(), sizes: savedSizes(() => true), times: isWorldMap(canvas.scene) ? WORLD_TIMES : 1 }); }
   drawHexLines(canvas.stage.scale.x, state);
   const kinds = Object.fromEntries(world().pins.map(p => [p.id, p.kind]));
   const mine = n => n.document.getFlag(ID, "pinId"), pins = seenPins(), zoom = canvas.stage.scale.x, tokens = partyHere();

@@ -32,7 +32,7 @@ window.T = {
   layoutOwn(on = true) { layoutOwn(this.crowded.filter(c => c.isVisible), stage.scale.x, { on }); app.render(); return this.own2(); },
   own2() { return this.crowded.map(c => ({ ...this.crowd2()[this.crowded.indexOf(c)], scale: c.controlIcon.scale.x, ty: c.y + c.tooltip.y, shown: c.tooltip.visible })); },
   keep: keepPlace,
-  sizes(z, seen) { const all = this.crowded, on = all.filter((c, i) => !seen || seen.includes(i)); canvas.look({ x: 1200, y: 1100, scale: z }); layoutOwn(on, z, { sizes: all.map(c => c.document.iconSize) }); return all.map(c => [c.controlIcon.scale.x * c.document.iconSize * z, c.tooltip.scale.x * c.document.fontSize * z].map(v => Math.round(v * 100) / 100)); },
+  sizes(z, seen, times) { const all = this.crowded, on = all.filter((c, i) => !seen || seen.includes(i)); canvas.look({ x: 1200, y: 1100, scale: z }); layoutOwn(on, z, { sizes: all.map(c => c.document.iconSize), times }); return all.map(c => [c.controlIcon.scale.x * c.document.iconSize * z, c.tooltip.scale.x * c.document.fontSize * z].map(v => Math.round(v * 100) / 100)); },
   held(z) { layoutOwn([], z, { held: this.crowded }); return this.own2(); },
   mixed(own) { const [a, b] = [true, false].map(v => this.crowded.filter(c => c.isVisible && !!c.document.kind === v)); layoutOwn(b, stage.scale.x, { on: own, taken: layoutCrowd(a, c => c.document.kind, stage.scale.x) }); return this.own2(); },
   layout() { layoutCrowd(this.crowded.filter(c => c.isVisible), c => c.document.kind, stage.scale.x); app.render(); return this.crowd2(); },
