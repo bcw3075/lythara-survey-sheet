@@ -128,9 +128,9 @@ export function drawParty(t, zoom, k) {
   /* its frame, name and click area, shrunk round its middle and moved along; Foundry sets where it stands but not these two */
   t.scale.set(f); t.pivot.set(w / 2 * (1 - 1 / f) - o.x * u, h / 2 * (1 - 1 / f) - o.y * u);
   for (const text of [t.nameplate, t.tooltip]) if (text) text.scale.set(own ? canvas.dimensions?.uiScale ?? 1 : LABEL_PX * u / (text.style?.fontSize || 24));
-  /* aside it may lie on ground the token doesn't see, where the fog covers its picture: the same picture once more on the token itself, which no fog covers. Whoever sees the token sees it */
+  /* aside it may lie on ground the token doesn't see, where the fog covers its picture: the same picture once more on the token itself, which no fog covers. Whoever sees the token sees it. After voidMesh, with which Foundry clears the picture's shape out of this layer */
   let twin = t.children.find(c => c.lssTwin); const off = !!(o.x || o.y) && !!m.texture;
-  if (off && !twin) { twin = t.addChildAt(new PIXI.Sprite(m.texture), 0); twin.lssTwin = true; twin.eventMode = "none"; twin.anchor.set(.5); }
+  if (off && !twin) { twin = t.addChildAt(new PIXI.Sprite(m.texture), t.children.indexOf(t.voidMesh) + 1); twin.lssTwin = true; twin.eventMode = "none"; twin.anchor.set(.5); }
   if (twin) { twin.visible = off; if (off) { twin.texture = m.texture; twin.tint = m.tint; twin.alpha = m.alpha; twin.rotation = m.rotation; twin.position.set(w / 2, h / 2); twin.scale.set(px, py); } }
   /* a child of the token, so it shows and goes with it; it stops where the icon begins */
   let g = t.children.find(c => c.lssLine); const key = `${u},${o.x},${o.y}`;
