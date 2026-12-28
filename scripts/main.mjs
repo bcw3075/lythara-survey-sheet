@@ -6,7 +6,7 @@ import { FLOW_FILE, flowFromPng, flowKey, flowToPng, streamsIn, worldFlow, world
 import { harvestScene, restoreScene, growExplored, syncExploration, exploredArea } from "./explore.mjs";
 import { planEncounter, drawEncounter, parseNotes, streamFt, squareCosts, readPlan, readLand as landOfPlan, LAND_SCHEMA, TRUNK_THIN, TRUNK_THICK, trunkCover, FT_PER_MI, SQ_FT } from "./encounter.mjs";
 import { num, cleanPins, movedPins, cleanLines, cleanPaint, cleanHexes, gatesOf, outside, costRects, sunTimes, darknessAt, entrySquare, partySpots, openSpot, asideSpot } from "./rules.mjs";
-import { layoutCrowd, layoutOwn, keepPlace, sizeParty, partyBox } from "./crowd.mjs";
+import { layoutCrowd, layoutOwn, keepPlace, drawParty, layoutParty, partyMoves } from "./crowd.mjs";
 import { startPins } from "./pins.mjs";
 
 const ID = "lythara-survey-sheet";
@@ -915,9 +915,9 @@ function layoutPins() {
   drawHexLines(canvas.stage.scale.x, state);
   const kinds = Object.fromEntries(world().pins.map(p => [p.id, p.kind]));
   const mine = n => n.document.getFlag(ID, "pinId"), pins = seenPins(), zoom = canvas.stage.scale.x, tokens = partyHere();
-  for (const t of tokens) sizeParty(t, zoom);
-  const party = tokens.filter(t => !t.isPreview && t.visible).map(t => partyBox(t, zoom));   /* one this person can't see gives no sign of itself */
-  layoutOwn(pins.filter(n => !mine(n)), canvas.stage.scale.x, { on: spread(), held: heldPins().filter(n => !mine(n)), sizes: savedSizes(d => !d.getFlag(ID, "pinId")), taken: [...party, ...layoutCrowd(pins.filter(mine), n => kinds[mine(n)], zoom, party)] });
+  layoutOwn(pins.filter(n => !mine(n)), canvas.stage.scale.x, { on: spread(), held: heldPins().filter(n => !mine(n)), sizes: savedSizes(d => !d.getFlag(ID, "pinId")), taken: layoutCrowd(pins.filter(mine), n => kinds[mine(n)], zoom) });
+  /* the pins have their places: now the party's icon, beside them where it would lie on one. While it moves it is looked at again each frame, to find its place once it stands */
+  for (const t of tokens) { if (t.isPreview || partyMoves(t)) drawParty(t, zoom); else layoutParty(t, zoom, pins); if (partyMoves(t)) queueLayout(); }
 }
 let layoutQueued = false;
 function queueLayout() {
@@ -926,9 +926,8 @@ function queueLayout() {
   requestAnimationFrame(() => { layoutQueued = false; layoutPins(); drawPicked(); });
 }
 Hooks.on("refreshNote", keepPlace);
-/* Foundry gives a token its saved size back when it refreshes it: ours again in the same frame, or it flickers */
-Hooks.on("refreshToken", t => { if (isParty(t)) { sizeParty(t, canvas.stage.scale.x); queueLayout(); } });
-Hooks.on("destroyToken", t => { if (isParty(t)) queueLayout(); });
+/* Foundry gives a token its saved size and place back when it refreshes it: ours again in the same frame, or it flickers */
+Hooks.on("refreshToken", t => { if (isParty(t)) { drawParty(t, canvas.stage.scale.x); queueLayout(); } });
 Hooks.on("canvasReady", () => { linesDrawn = null; refreshPanel(); });
 /* a sheet drawn again, or a line or paint changed, by any GM: every page that shows the sheet draws its lines again */
 Hooks.on("updateScene", (scene, change) => { if (canvas.scene?.id === scene.id && change.flags?.[ID]) redrawLines(); });

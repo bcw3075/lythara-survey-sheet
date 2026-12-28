@@ -10,7 +10,7 @@ const app = new PIXI.Application({ resizeTo: window, antialias: true, resolution
 const stage = app.stage, ground = stage.addChild(new PIXI.Container()), layer = stage.addChild(new PIXI.Container()), pinsIn = layer.addChild(new PIXI.Container()), controls = stage.addChild(new PIXI.Container());
 window.canvas = { ready: true, app, stage, controls, notes: layer, scene: null, pans: [], animatePan(o) { this.pans.push(o); this.look(o); }, look({ x, y, scale }) { stage.position.set(innerWidth / 2, innerHeight / 2); stage.pivot.set(x, y); if (scale) stage.scale.set(scale); app.render(); } };
 const { startPins } = await import("/scripts/pins.mjs"); startPins(); Hooks.call("ready");
-const { layoutCrowd, layoutOwn, keepPlace, sizeParty, partyBox } = await import("/scripts/crowd.mjs");
+const { layoutCrowd, layoutOwn, keepPlace, drawParty, layoutParty } = await import("/scripts/crowd.mjs");
 window.T = {
   /* a sheet's pins built as Foundry builds them: a container at the true spot holding the picture and the label */
   async crowd(list) {
@@ -38,8 +38,10 @@ window.T = {
   layout() { layoutCrowd(this.crowded.filter(c => c.isVisible), c => c.document.kind, stage.scale.x); app.render(); return this.crowd2(); },
   /* the party's token as Foundry builds it: a frame at its corner, its picture apart from it, 150 by 173 on a hex map */
   async party(x, y, z) { const w = 150, h = 173, t = pinsIn.addChild(new PIXI.Container()); t.position.set(x - w / 2, y - h / 2); t.document = { getSize: () => ({ width: w, height: h }) }; t.center = { x, y }; t.mesh = new PIXI.Container(); t.mesh.scale.set(.29, -.29); t.nameplate = t.addChild(new PIXI.Text("The Party", { fontSize: 36 })); this.his = t; return this.partySizes(z); },
-  partySizes(z, reset) { const t = this.his; if (reset) t.mesh.scale.set(.29, -.29); sizeParty(t, z); const at = (x, y) => ({ x: t.x + t.scale.x * (x - t.pivot.x), y: t.y + t.scale.y * (y - t.pivot.y) }); return { frame: (at(150, 0).x - at(0, 0).x) * z, mid: at(75, 86.5), pic: [t.mesh.scale.x / .29 * 150 * z, t.mesh.scale.y / -.29 * 150 * z], name: t.nameplate.scale.x * 36 * t.scale.x * z }; },
-  beside(z) { layoutCrowd(this.crowded, c => c.document.kind, z, [partyBox(this.his, z)]); return this.crowd2(); },
+  partySizes(z, reset) { const t = this.his; if (reset) { t.mesh.scale.set(.29, -.29); t.mesh.position.set(t.center.x, t.center.y); } drawParty(t, z); const at = (x, y) => ({ x: t.x + t.scale.x * (x - t.pivot.x), y: t.y + t.scale.y * (y - t.pivot.y) }); return { frame: (at(150, 0).x - at(0, 0).x) * z, mid: at(75, 86.5), pic: [t.mesh.scale.x / .29 * 150 * z, t.mesh.scale.y / -.29 * 150 * z], name: t.nameplate.scale.x * 36 * t.scale.x * z }; },
+  /* where its picture and the middle of its frame are drawn, in screen px from its true spot; and the ends of its line, the same way */
+  beside(z) { const t = this.his; layoutCrowd(this.crowded, c => c.document.kind, z); layoutParty(t, z, this.crowded); return this.stands(z); },
+  stands(z) { const t = this.his, c = t.center, at = (x, y) => [(t.x + t.scale.x * (x - t.pivot.x) - c.x) * z, (t.y + t.scale.y * (y - t.pivot.y) - c.y) * z], g = t.children.find(k => k.lssLine), on = g && g.lssLine !== "none"; return { pic: [(t.mesh.position.x - c.x) * z, (t.mesh.position.y - c.y) * z], frame: at(75, 86.5), line: !!on, pins: this.crowd2() }; },
   crowd2() { return this.crowded.map(c => ({ show: c.controlIcon.visible, x: c.x + c.controlIcon.x, y: c.y + c.controlIcon.y, label: c.x + c.tooltip.x, line: !!c.children.find(g => g.lssLine)?.geometry.graphicsData.length })); },
   refresh(i) { const c = this.crowded[i]; c.tooltip.position.set(0, 100); keepPlace(c); return this.crowd2()[i]; },
   async scene({ map, notes }) {

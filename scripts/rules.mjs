@@ -172,7 +172,7 @@ export function clearSpot({ width, height }, free) {
 
 /* ---------- crowded pins ---------- */
 /* Where each pin is drawn when several sit too close together to be read. pins: [{ x, y, w, above, below, stays, fixed }], the most important first: the true spot
-   on the screen, and how far the picture with its label reaches from it. One that is `fixed` never moves, whatever it lies on. One that `stays` (a village) keeps its place unless another such pin has it; one that would lie over another, or over another's
+   on the screen, and how far the picture with its label reaches from it. One that is `fixed` never moves, whatever it lies on; one with `at` is drawn there already. One that `stays` (a village) keeps its place unless another such pin has it; one that would lie over another, or over another's
    true spot, moves to the nearest free place round its own spot, away from the middle of the crowd first. Returns the places in the same order, null
    for one with no room within twice `reach`. Moving the map moves every place alike, so nothing jumps while panning. */
 export function fanOut(pins, reach = 170, gap = 5) {
@@ -191,7 +191,7 @@ export function fanOut(pins, reach = 170, gap = 5) {
       if (moved && holds({ l: b.l - 14, r: b.r + 14, t: b.t - 14, b: b.b + 14 }, p)) return false;   /* some of its line must show */
       return !put.some(o => over(b, o.box) || (strict && moved && (cross(p, at, o.pin, o.at) || under(o.box, p, at) && !holds(o.box, p))) || (strict && o.moved && under(b, o.pin, o.at))) && ((p.stays && !moved) || !pins.some((o, j) => j !== i && holds(b, o))); };
     const round = (r, k) => { const a = out + Math.ceil(k / 2) * (k % 2 ? 1 : -1) * Math.PI / 12; return { x: p.x + r * Math.cos(a), y: p.y + r * Math.sin(a) }; };
-    let at = p.fixed || fits(p) ? { x: p.x, y: p.y } : null;
+    let at = p.at ?? (p.fixed || fits(p) ? { x: p.x, y: p.y } : null);
     for (let r = 30; !at && r <= reach; r += 10) for (let k = 0; k < 24 && !at; k++) { const q = round(r, k); if (fits(q)) at = q; }
     /* pins on one spot ring each other in, and no zoom parts them: rather a line under a neighbour than a pin nobody can reach */
     for (let r = 30; !at && r <= reach * 2; r += 10) for (let k = 0; k < 24 && !at; k++) { const q = round(r, k); if (fits(q, false)) at = q; }

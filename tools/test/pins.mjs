@@ -70,11 +70,21 @@ await test("on a sheet, a pin placed by hand steps aside from the sheet's own, w
 await test("the party's token on a sheet: 30 px on the screen at every zoom, its middle where it was, its name readable, however often Foundry puts its size back", async () => {
   await T(() => T.party(1230, 1110, 1)); for (const z of [.13, .5, 1, 1.9, 4]) for (const reset of [false, true, false]) { const s = await T(([z, r]) => T.partySizes(z, r), [z, reset]); assert.ok(Math.abs(s.frame - 30) < 1e-6 && s.pic.every(v => Math.abs(v - 30) < 1e-6) && Math.abs(s.name - 15) < 1e-6, z + " " + JSON.stringify(s)); assert.ok(Math.hypot(s.mid.x - 1230, s.mid.y - 1110) < 1e-6); }
 });
-await test("a pin on the party stands aside with its line, far out and close up, the village too; the others stay as they were drawn", async () => {
+await test("the party on a pin: the pins stay, its picture, frame and click area stand together beside them with a line, at any zoom; off the pin it is home", async () => {
   const l = [{ name: "A village", kind: "village", x: 1200, y: 1100 }, { name: "Site", kind: "site", x: 1900, y: 1100 }];
-  for (const z of [.2, .9, 1, 2]) { await T(l => T.crowd(l), l); await T(z => T.party(1204, 1102, z), z); const a = await T(z => { canvas.look({ x: 1200, y: 1100, scale: z }); return T.beside(z); }, z);
-    assert.ok(a[0].show && a[0].line && Math.hypot(a[0].x - 1204, a[0].y - 1102) * z >= 28, z + JSON.stringify(a[0])); assert.ok(a[1].x === 1900 && !a[1].line); assert.deepEqual(await T(z => T.beside(z), z), a); }
-  await T(z => T.party(1204, 1220, z), 2); assert.ok((await T(() => { canvas.look({ x: 1200, y: 1100, scale: 2 }); return T.beside(2); })).every(p => !p.line));
+  for (const z of [.2, .9, 1, 2]) { await T(l => T.crowd(l), l); await T(z => T.party(1204, 1102, z), z); const a = await T(z => { canvas.look({ x: 1200, y: 1100, scale: z }); return T.beside(z); }, z), far = Math.hypot(...a.pic);
+    assert.ok(a.line && far >= 30 && far < 170, z + JSON.stringify(a)); assert.ok(a.pic.every((v, i) => Math.abs(v - a.frame[i]) < 1e-6)); assert.ok(a.pins.every((p, i) => p.show && !p.line && p.x === l[i].x && p.y === l[i].y));
+    /* clear of the pin's picture and name */
+    const dx = a.pic[0] + 4 * z, dy = a.pic[1] + 2 * z; assert.ok(Math.abs(dx) >= 36 + 15 || dy <= -28 || dy >= 47, JSON.stringify([dx, dy]));
+    await T(z => T.partySizes(z, true), z); assert.deepEqual(await T(z => T.stands(z), z), a); assert.deepEqual(await T(z => T.beside(z), z), a); }
+  const home = async (why) => { const a = await T(() => T.beside(2)); assert.ok(!a.line && Math.hypot(...a.pic) < 1e-6 && Math.hypot(...a.frame) < 1e-6, why); };
+  await T(() => { T.his.movementAnimationPromise = Promise.resolve(); }); const m = await T(() => { T.partySizes(2); return T.stands(2); }); assert.ok(!m.line && Math.hypot(...m.pic) < 1e-6, "on its way");
+  await T(() => { T.his.movementAnimationPromise = null; }); assert.ok((await T(() => T.beside(2))).line);
+  await T(() => { T.crowded = T.crowded.slice(1); }); await home("the pin gone or unseen"); await T(l => T.crowd(l), l); await T(() => T.party(1204, 1220, 2)); await home("beside it");
+});
+await test("the party on a sheet's crowd: it finds a place off every pin and name, and the pins stand as without it", async () => {
+  const plain = await zoomed(1.92), a = await T(async () => { await T.party(1204, 1098, 1.92); return T.beside(1.92); }); assert.deepEqual(a.pins, plain); assert.ok(a.line);
+  const x = 1204 * 1.92 + a.pic[0], y = 1098 * 1.92 + a.pic[1]; for (const p of plain) assert.ok(Math.abs(p.x * 1.92 - x) >= 28 || Math.abs(p.y * 1.92 - y) >= 28, JSON.stringify(p));
 });
 await test("a page's pin moved aside on any map: the glow is on its picture", async () => { const a = await own(1, byHand.map((n, i) => ({ ...n, pageId: "h" + i }))); await T(b => T.open("h1", { box: b }), corner); await rest(); const m = await marks(); assert.equal(m.length, 1); assert.ok(Math.abs(m[0].x - a[1].x) < .01 && Math.abs(m[0].y - a[1].y) < .01); });
 await browser.close(); server.close(); console.log(`pins: ${ran - failed} of ${ran} passed`); process.exit(failed ? 1 : 0);
