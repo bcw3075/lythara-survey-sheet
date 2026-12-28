@@ -902,14 +902,16 @@ function drawHexLines(zoom, state) {
 const spread = () => game.settings.get(ID, "spreadPins");
 /* the pins this person sees here, the oldest first */
 const seenPins = () => canvas.scene.notes.contents.map(d => d.object).filter(n => n && !n.destroyed && n.isVisible && n.visible && n.controlIcon);
+/* the copies under the mouse while pins are dragged or placed */
+const heldPins = () => (canvas.notes.preview?.children ?? []).filter(n => !n.destroyed && n.controlIcon && n.document);
 function layoutPins() {
   if (!canvas?.ready) return;
   const state = canvas.scene?.getFlag(ID, "state");
-  if (!state?.frame) { if (hexLines && !hexLines.destroyed) { hexLines.clear(); linesDrawn = null; } return layoutOwn(seenPins(), canvas.stage.scale.x, spread()); }
+  if (!state?.frame) { if (hexLines && !hexLines.destroyed) { hexLines.clear(); linesDrawn = null; } return layoutOwn(seenPins(), canvas.stage.scale.x, { on: spread(), held: heldPins() }); }
   drawHexLines(canvas.stage.scale.x, state);
   const kinds = Object.fromEntries(world().pins.map(p => [p.id, p.kind]));
   const mine = n => n.document.getFlag(ID, "pinId"), pins = seenPins();
-  layoutOwn(pins.filter(n => !mine(n)), canvas.stage.scale.x, spread(), layoutCrowd(pins.filter(mine), n => kinds[mine(n)], canvas.stage.scale.x));
+  layoutOwn(pins.filter(n => !mine(n)), canvas.stage.scale.x, { on: spread(), held: heldPins().filter(n => !mine(n)), taken: layoutCrowd(pins.filter(mine), n => kinds[mine(n)], canvas.stage.scale.x) });
 }
 let layoutQueued = false;
 function queueLayout() {
@@ -1224,7 +1226,7 @@ async function placeMembers(scene, mode = "middle") {
 Hooks.once("init", () => {
   startPins();
   game.settings.register(ID, "world", { scope: "world", config: false, type: Object, default: WORLD_DEFAULT });
-  game.settings.register(ID, "spreadPins", { name: "Spread out pins that lie on each other", hint: "A map pin placed on top of another is drawn beside it, with a thin line to where it really is. Off, pins you placed yourself stay on their spot. Only for you.", scope: "client", config: true, type: Boolean, default: true, onChange: () => queueLayout() });
+  game.settings.register(ID, "spreadPins", { name: "Keep map pins readable at every zoom", hint: "Pins stay one size on your screen, so they take up less of the map as you zoom in. One that lies on another is drawn beside it, with a thin line to where it really is. Off, pins you placed yourself grow with the map and stay on their spot. Only for you.", scope: "client", config: true, type: Boolean, default: true, onChange: () => queueLayout() });
   game.settings.register(ID, "sheetNav", { name: "Show sheets in the navigation bar", hint: "Off keeps the bar to the World Map and the active sheet; sheets stay in the Overland Sheets folder of the Scenes tab.", scope: "world", config: true, type: Boolean, default: false, onChange: () => { if (isActiveGM()) organizeSheets().catch(e => ui.notifications.error(e.message)); } });
   game.settings.register(ID, "survey", { scope: "world", config: false, type: Object, default: null });
   game.settings.register(ID, "streams", { scope: "world", config: false, type: Object, default: null });
