@@ -38,6 +38,7 @@ const OWN_PX = 22, PIN_MIN = 15, PIN_MAX = 35, NAME_MIN = 13, NAME_MAX = 18;   /
 /* on the World Map, where few places lie on much land, twice as large (Rhea, 2026-12-28: "for the overworld map, I think they need to be larger") */
 export const WORLD_TIMES = 2;
 const within = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const usualOf = sizes => [...sizes].sort((a, b) => a - b)[sizes.length - 1 >> 1];
 /* screen px to one map unit of this pin's own picture, and of its name. usual: the usual saved size here */
 const sizeOf = (n, usual, times = 1) => { const d = n.document, k = within(d.iconSize * OWN_PX / usual, PIN_MIN, PIN_MAX) * times / d.iconSize, font = d.fontSize || 32; return { k, kn: within(font * k, NAME_MIN, NAME_MAX) / font }; };
 const base = new WeakMap();   /* picture or label -> what we set, { x, y, s }, and what it had, { px, py, ps } */
@@ -76,7 +77,7 @@ let lastOwn = { key: null, at: [] };
 export function layoutOwn(notes, zoom, { on = true, taken = [], held = [], sizes = [], times = 1 } = {}) {
   if (!on) { for (const n of notes) if (placed.has(n)) placeOwn(n, zoom, 0, 0); return; }
   if (!notes.length && !held.length) return;
-  const all = (sizes.length ? sizes : [...notes, ...held].map(n => n.document.iconSize)).slice().sort((a, b) => a - b), usual = all[all.length - 1 >> 1];
+  const usual = usualOf(sizes.length ? sizes : [...notes, ...held].map(n => n.document.iconSize));
   const still = taken.map(t => [{ x: t.x, y: t.y + (t.below - t.above) / 2, w: t.w * LEEWAY / 2, h: (t.above + t.below) * LEEWAY / 2 }]), size = new Map([...notes, ...held].map(n => [n, sizeOf(n, usual, times)])), boxes = notes.map(n => ({ n, ...ownBox(n, zoom, size.get(n)) }));
   for (const b of boxes) { const parts = partsOf(b.n, zoom, size.get(b.n)); b.fixed = !still.some(o => clash(o, parts)); if (b.fixed) still.push(parts); }
   boxes.sort((a, b) => b.fixed - a.fixed);   /* what stays has its place before the others look for theirs */
@@ -86,34 +87,59 @@ export function layoutOwn(notes, zoom, { on = true, taken = [], held = [], sizes
   for (const n of held) placeOwn(n, zoom, 0, 0, size.get(n));
 }
 
-/* ---------- the party's token on a sheet ---------- */
-/* It keeps one size on the screen like the pins round it (Rhea, 2026-12-28: "the party icon needs to be about the same size as all of the other icons on that map"),
-   a little larger, to be found among them. The pins keep their places: where the party lies on one, its icon is drawn beside it with a line to its true spot ("the party
-   pin is the one that should kind of move out and then put a line to where it is"). Only the drawing on this screen: the token's saved size, place, sight and gates are untouched. */
+/* ---------- the party's token ---------- */
+/* On a sheet and on the World Map it keeps one size on the screen like the pins round it (Rhea, 2026-12-28: "the party icon needs to be about the same size as all of the
+   other icons on that map", "the party icons should follow however the other icons are on the world map"). The pins keep their places: where the party lies on one, its icon is
+   drawn beside it with a line to its true spot ("the party pin is the one that should kind of move out and then put a line to where it is"). Only the drawing on this screen:
+   the token's saved size, place, sight and gates are untouched. */
 const PARTY_PX = 30;
+/** Screen px to one map unit of the party's token. On a sheet it is a little larger than the pins, to be found among them. */
+export const partyOnSheet = t => PARTY_PX / t.document.getSize().width;
+/** On the World Map it is as large beside the pins as it was set (Rhea's marker is a small tent with its name in the picture). sizes: the saved sizes of the pins there. */
+export const partyOnWorld = (t, sizes) => sizes.length ? OWN_PX * WORLD_TIMES / usualOf(sizes) : partyOnSheet(t) * WORLD_TIMES;
 const pictures = new WeakMap();   /* the token's picture -> the scale we set, { x, y }, and the one Foundry gave it, { px, py } */
 const aside = new WeakMap();      /* the token -> how far from its true spot it is drawn, { x, y } in screen px */
 /** On its way: drawn on its true spot until it stands, or it would hop past every pin it goes by. */
 export const partyMoves = t => !!t.movementAnimationPromise;
-/** Draws it as it was last placed. The copy under the mouse is never aside: Foundry holds its true spot under the mouse, so it lands where it is let go. */
-export function drawParty(t, zoom) {
-  if (!t.mesh || t.destroyed) return; const { width: w, height: h } = t.document.getSize(), f = PARTY_PX / (w * zoom), m = t.mesh, was = pictures.get(m), ours = was && m.scale.x === was.x && m.scale.y === was.y;
-  const o = (!t.isPreview && !partyMoves(t) && aside.get(t)) || { x: 0, y: 0 }, c = t.center;
-  const px = ours ? was.px : m.scale.x, py = ours ? was.py : m.scale.y; m.scale.set(px * f, py * f); m.position.set(c.x + o.x / zoom, c.y + o.y / zoom); pictures.set(m, { x: m.scale.x, y: m.scale.y, px, py });
+const given = m => { const was = pictures.get(m), ours = was && m.scale.x === was.x && m.scale.y === was.y; return ours ? { x: was.px, y: was.py } : { x: m.scale.x, y: m.scale.y }; };
+
+/* Where a picture has something drawn, as parts of its size from its middle: a marker may be a small drawing over a name, with much empty round it. One box for each band of rows */
+const WHOLE = [{ l: -.5, r: .5, t: -.5, b: .5 }], bands = new WeakMap();
+function bandsOf(texture) {
+  const src = texture?.baseTexture?.resource?.source; if (!src) return WHOLE; if (bands.has(src)) return bands.get(src);
+  let out = WHOLE; try {
+    const N = 100, c = document.createElement("canvas"); c.width = c.height = N; const g = c.getContext("2d"), f = texture.frame, k = src.width / texture.baseTexture.width || 1; g.drawImage(src, f.x * k, f.y * k, f.width * k, f.height * k, 0, 0, N, N);
+    const a = g.getImageData(0, 0, N, N).data, found = []; let now = null, gap = 0;
+    for (let y = 0; y < N; y++) { let l = N, r = -1; for (let x = 0; x < N; x++) if (a[(y * N + x) * 4 + 3] > 90) { l = Math.min(l, x); r = x; }
+      if (r < 0) { if (++gap > 3) now = null; continue; } gap = 0; if (!now) found.push(now = { l, r: r + 1, t: y, b: y + 1 }); else { now.l = Math.min(now.l, l); now.r = Math.max(now.r, r + 1); now.b = y + 1; } }
+    if (found.length) out = found.map(o => ({ l: o.l / N - .5, r: o.r / N - .5, t: o.t / N - .5, b: o.b / N - .5 }));
+  } catch { /* a picture that can't be read counts whole */ }
+  bands.set(src, out); return out;
+}
+/* what it takes up on the screen, round its middle */
+function partyParts(t, k) { const m = t.mesh, s = given(m), w = (m.texture?.width ? m.texture.width * Math.abs(s.x) : t.document.getSize().width) * k, h = (m.texture?.height ? m.texture.height * Math.abs(s.y) : t.document.getSize().width) * k; return bandsOf(m.texture).map(o => ({ l: o.l * w, r: o.r * w, t: o.t * h, b: o.b * h })); }
+
+/** Draws it as it was last placed. k: from partyOnSheet or partyOnWorld; null gives it back as Foundry draws it. The copy under the mouse is never aside: Foundry
+    holds its true spot under the mouse, so it lands where it is let go. */
+export function drawParty(t, zoom, k) {
+  if (!t.mesh || t.destroyed) return; const own = k === null; if (own) k = zoom; const { width: w, height: h } = t.document.getSize(), f = k / zoom, u = 1 / k, m = t.mesh, { x: px, y: py } = given(m);   /* u: one screen px, inside the token */
+  const o = (!own && !t.isPreview && !partyMoves(t) && aside.get(t)) || { x: 0, y: 0 }, c = t.center;
+  m.scale.set(px * f, py * f); m.position.set(c.x + o.x / zoom, c.y + o.y / zoom); pictures.set(m, { x: m.scale.x, y: m.scale.y, px, py });
   /* its frame, name and click area, shrunk round its middle and moved along; Foundry sets where it stands but not these two */
-  const u = w / PARTY_PX;   /* one screen px, inside the token */
   t.scale.set(f); t.pivot.set(w / 2 * (1 - 1 / f) - o.x * u, h / 2 * (1 - 1 / f) - o.y * u);
-  for (const text of [t.nameplate, t.tooltip]) if (text) text.scale.set(LABEL_PX * u / (text.style?.fontSize || 24));
-  /* a child of the token, so it shows and goes with it; it stops at the icon's edge, for the icon itself lies under it */
-  let g = t.children.find(k => k.lssLine); const far = Math.hypot(o.x, o.y), key = `${w},${h},${o.x},${o.y}`;
-  if (!far) { if (g && g.lssLine !== "none") { g.clear(); g.lssLine = "none"; } return; }
+  for (const text of [t.nameplate, t.tooltip]) if (text) text.scale.set(own ? 1 : LABEL_PX * u / (text.style?.fontSize || 24));
+  /* a child of the token, so it shows and goes with it; it stops where the icon begins, for the icon lies under it */
+  let g = t.children.find(c => c.lssLine); const key = `${u},${o.x},${o.y}`;
+  if (!o.x && !o.y) { if (g && g.lssLine !== "none") { g.clear(); g.lssLine = "none"; } return; }
   if (!g) { g = t.addChildAt(new PIXI.Graphics(), 0); g.eventMode = "none"; } if (g.lssLine === key) return;
-  const edge = PARTY_PX / 2 / far; g.lssLine = key; g.position.set(w / 2, h / 2); g.scale.set(u); ink(g, { x: -o.x, y: -o.y }, { x: -o.x * edge, y: -o.y * edge });
+  /* how far along from the true spot to its middle the line meets something of the icon */
+  const meets = ({ l, r, t: top, b }) => { let from = 0, to = 1; for (const [d, lo, hi] of [[o.x, l, r], [o.y, top, b]]) { if (Math.abs(d) < 1e-9) { if (lo > 0 || hi < 0) return 1; continue; } const a = 1 + lo / d, z = 1 + hi / d; from = Math.max(from, Math.min(a, z)); to = Math.min(to, Math.max(a, z)); } return from < to ? from : 1; };
+  const end = 1 - Math.min(...partyParts(t, k).map(meets)); g.lssLine = key; g.position.set(w / 2, h / 2); g.scale.set(u); ink(g, { x: -o.x, y: -o.y }, { x: -o.x * end, y: -o.y * end });
 }
 let lastParty = { key: null, at: null };
 /** Finds its place among the pins as they are drawn now, then draws it. notes: the pins this person can see; only those count, so its place gives no hidden one away. */
-export function layoutParty(t, zoom, notes) {
-  const c = t.center, me = { x: c.x * zoom, y: c.y * zoom, w: PARTY_PX, above: PARTY_PX / 2, below: PARTY_PX / 2 }, half = PARTY_PX * LEEWAY / 2;
+export function layoutParty(t, zoom, k, notes) {
+  const c = t.center, own = partyParts(t, k), x0 = c.x * zoom, y0 = c.y * zoom, me = { x: x0, y: y0, w: 2 * Math.max(...own.map(o => Math.max(-o.l, o.r))), above: Math.max(1, -Math.min(...own.map(o => o.t))), below: Math.max(1, ...own.map(o => o.b)) };
   const pins = notes.flatMap(n => {
     const d = n.document, q = placed.get(n), raw = d.iconSize * zoom, box = q ? q.box ?? (q.own && { icon: raw, w: raw, above: raw / 2, below: raw / 2 }) : { icon: raw, w: raw, above: raw / 2, below: raw / 2 };
     if (!box) return [];   /* one that waits in a crowd, or shows only under the mouse */
@@ -122,9 +148,12 @@ export function layoutParty(t, zoom, notes) {
   /* what must stay readable: the picture, and the name above or under it */
   const parts = ({ icon, w, above, below, at }) => { const up = above > below, l = Math.max(above, below) - icon / 2; return [{ ...at, w: icon / 2, h: icon / 2 }, ...(l > 1 ? [{ x: at.x, y: at.y + (up ? -1 : 1) * (icon + l) / 2, w: w * LEEWAY / 2, h: l / 2 }] : [])]; };
   const key = JSON.stringify([me, pins]);
-  if (key !== lastParty.key) { const on = pins.some(p => clash(parts(p), [{ x: me.x, y: me.y, w: half, h: half }])), at = on ? fanOut([...pins, me]).at(-1) : null; lastParty = { key, at: at && { x: at.x - me.x, y: at.y - me.y } }; }
+  if (key !== lastParty.key) {
+    const mine = own.map(o => ({ x: x0 + (o.l + o.r) / 2, y: y0 + (o.t + o.b) / 2, w: (o.r - o.l) * LEEWAY / 2, h: (o.b - o.t) * LEEWAY / 2 }));
+    const at = pins.some(p => clash(parts(p), mine)) ? fanOut([...pins, me]).at(-1) : null; lastParty = { key, at: at && { x: at.x - me.x, y: at.y - me.y } };
+  }
   if (lastParty.at) aside.set(t, lastParty.at); else aside.delete(t);   /* no room: on its true spot */
-  drawParty(t, zoom);
+  drawParty(t, zoom, k);
 }
 
 /** A sheet's own pins, before those placed by hand; the answer is what they take up, for layoutOwn. notes: the pins of this sheet that this person can see. kindOf(note): village, gate, ruin, camp or site. */

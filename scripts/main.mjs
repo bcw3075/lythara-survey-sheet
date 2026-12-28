@@ -6,7 +6,7 @@ import { FLOW_FILE, flowFromPng, flowKey, flowToPng, streamsIn, worldFlow, world
 import { harvestScene, restoreScene, growExplored, syncExploration, exploredArea } from "./explore.mjs";
 import { planEncounter, drawEncounter, parseNotes, streamFt, squareCosts, readPlan, readLand as landOfPlan, LAND_SCHEMA, TRUNK_THIN, TRUNK_THICK, trunkCover, FT_PER_MI, SQ_FT } from "./encounter.mjs";
 import { num, cleanPins, movedPins, cleanLines, cleanPaint, cleanHexes, gatesOf, outside, costRects, sunTimes, darknessAt, entrySquare, partySpots, openSpot, asideSpot } from "./rules.mjs";
-import { layoutCrowd, layoutOwn, keepPlace, WORLD_TIMES, drawParty, layoutParty, partyMoves } from "./crowd.mjs";
+import { layoutCrowd, layoutOwn, keepPlace, WORLD_TIMES, partyOnSheet, partyOnWorld, drawParty, layoutParty, partyMoves } from "./crowd.mjs";
 import { startPins } from "./pins.mjs";
 
 const ID = "lythara-survey-sheet";
@@ -904,20 +904,26 @@ const spread = () => game.settings.get(ID, "spreadPins");
 const seenPins = () => canvas.scene.notes.contents.map(d => d.object).filter(n => n && !n.destroyed && n.isVisible && n.visible && n.controlIcon);
 /* the copies under the mouse while pins are dragged or placed */
 const heldPins = () => (canvas.notes.preview?.children ?? []).filter(n => !n.destroyed && n.controlIcon && n.document);
-/* the party's token on the sheet in view (the members' own tokens and every other map are left as they are), and its copy while it is dragged */
-const isParty = t => t?.actor?.type === "party" && !!t.document?.parent?.getFlag(ID, "state")?.frame;
+/* the party's token on the sheet or World Map in view (the members' own tokens and every other map are left as they are), and its copy while it is dragged */
+const isParty = t => t?.actor?.type === "party" && (!!t.document?.parent?.getFlag(ID, "state")?.frame || isWorldMap(t.document?.parent));
 const partyHere = () => [...(canvas.tokens?.placeables ?? []), ...(canvas.tokens?.preview?.children ?? [])].filter(t => isParty(t) && !t.destroyed && t.mesh);
 const savedSizes = which => canvas.scene.notes.contents.filter(which).map(d => d.iconSize);
+/* on the World Map it follows the pins there: with the setting off both are as Foundry draws them */
+const partyScale = t => !isWorldMap(canvas.scene) ? partyOnSheet(t) : spread() ? partyOnWorld(t, savedSizes(() => true)) : null;
+/* once the pins have their places: the party's icon, beside them where it would lie on one. While it moves it is looked at again each frame, to find its place once it stands */
+function layParty(pins) {
+  const zoom = canvas.stage.scale.x;
+  for (const t of partyHere()) { const k = partyScale(t); if (t.isPreview || partyMoves(t) || k === null) drawParty(t, zoom, k); else layoutParty(t, zoom, k, pins); if (partyMoves(t)) queueLayout(); }
+}
 function layoutPins() {
   if (!canvas?.ready) return;
   const state = canvas.scene?.getFlag(ID, "state");
-  if (!state?.frame) { if (hexLines && !hexLines.destroyed) { hexLines.clear(); linesDrawn = null; } return layoutOwn(seenPins(), canvas.stage.scale.x, { on: spread(), held: heldPins(), sizes: savedSizes(() => true), times: isWorldMap(canvas.scene) ? WORLD_TIMES : 1 }); }
+  if (!state?.frame) { if (hexLines && !hexLines.destroyed) { hexLines.clear(); linesDrawn = null; } const pins = seenPins(), onWorld = isWorldMap(canvas.scene); layoutOwn(pins, canvas.stage.scale.x, { on: spread(), held: heldPins(), sizes: savedSizes(() => true), times: onWorld ? WORLD_TIMES : 1 }); return onWorld ? layParty(pins) : undefined; }
   drawHexLines(canvas.stage.scale.x, state);
   const kinds = Object.fromEntries(world().pins.map(p => [p.id, p.kind]));
-  const mine = n => n.document.getFlag(ID, "pinId"), pins = seenPins(), zoom = canvas.stage.scale.x, tokens = partyHere();
-  layoutOwn(pins.filter(n => !mine(n)), canvas.stage.scale.x, { on: spread(), held: heldPins().filter(n => !mine(n)), sizes: savedSizes(d => !d.getFlag(ID, "pinId")), taken: layoutCrowd(pins.filter(mine), n => kinds[mine(n)], zoom) });
-  /* the pins have their places: now the party's icon, beside them where it would lie on one. While it moves it is looked at again each frame, to find its place once it stands */
-  for (const t of tokens) { if (t.isPreview || partyMoves(t)) drawParty(t, zoom); else layoutParty(t, zoom, pins); if (partyMoves(t)) queueLayout(); }
+  const mine = n => n.document.getFlag(ID, "pinId"), pins = seenPins();
+  layoutOwn(pins.filter(n => !mine(n)), canvas.stage.scale.x, { on: spread(), held: heldPins().filter(n => !mine(n)), sizes: savedSizes(d => !d.getFlag(ID, "pinId")), taken: layoutCrowd(pins.filter(mine), n => kinds[mine(n)], canvas.stage.scale.x) });
+  layParty(pins);
 }
 let layoutQueued = false;
 function queueLayout() {
@@ -927,7 +933,7 @@ function queueLayout() {
 }
 Hooks.on("refreshNote", keepPlace);
 /* Foundry gives a token its saved size and place back when it refreshes it: ours again in the same frame, or it flickers */
-Hooks.on("refreshToken", t => { if (isParty(t)) { drawParty(t, canvas.stage.scale.x); queueLayout(); } });
+Hooks.on("refreshToken", t => { if (isParty(t)) { drawParty(t, canvas.stage.scale.x, partyScale(t)); queueLayout(); } });
 Hooks.on("canvasReady", () => { linesDrawn = null; refreshPanel(); });
 /* a sheet drawn again, or a line or paint changed, by any GM: every page that shows the sheet draws its lines again */
 Hooks.on("updateScene", (scene, change) => { if (canvas.scene?.id === scene.id && change.flags?.[ID]) redrawLines(); });
