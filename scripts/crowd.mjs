@@ -46,8 +46,9 @@ function labelOf(n) {
 }
 /* a pin placed by hand, k map units to one of ours: a little overlap of two pictures is not a crowd */
 const LEEWAY = .8, ROOM = 12;   /* Foundry's gap between a picture and its label, in map units */
+/* the room it needs beside others: all of it, with the frame Foundry or More Pin Options may draw round the picture */
 const ownBox = (n, k) => {
-  const d = n.document, r = d.iconSize * LEEWAY / 2, l = labelOf(n), side = l ? d.iconSize / 2 + ROOM + l.h : 0;
+  const d = n.document, r = d.iconSize / 2 + 3, l = labelOf(n), side = l ? d.iconSize / 2 + ROOM + l.h : 0;
   return { x: d.x * k, y: d.y * k, w: Math.max(2 * r, l?.w ?? 0) * k, above: (l?.top ? side : r) * k, below: (l && !l.top ? side : r) * k };
 };
 /* what must stay readable of a pin at its true spot, picture and name, each a little smaller than drawn */
