@@ -10,7 +10,7 @@ const app = new PIXI.Application({ resizeTo: window, antialias: true, resolution
 const stage = app.stage, ground = stage.addChild(new PIXI.Container()), layer = stage.addChild(new PIXI.Container()), pinsIn = layer.addChild(new PIXI.Container()), controls = stage.addChild(new PIXI.Container());
 window.canvas = { ready: true, app, stage, controls, notes: layer, scene: null, pans: [], animatePan(o) { this.pans.push(o); this.look(o); }, look({ x, y, scale }) { stage.position.set(innerWidth / 2, innerHeight / 2); stage.pivot.set(x, y); if (scale) stage.scale.set(scale); app.render(); } };
 const { startPins } = await import("/scripts/pins.mjs"); startPins(); Hooks.call("ready");
-const { layoutCrowd, keepPlace } = await import("/scripts/crowd.mjs");
+const { layoutCrowd, layoutOwn, keepPlace } = await import("/scripts/crowd.mjs");
 window.T = {
   /* a sheet's pins built as Foundry builds them: a container at the true spot holding the picture and the label */
   async crowd(list) {
@@ -19,6 +19,20 @@ window.T = {
       const d = { entryId: "J", iconSize: 180, fontSize: 48, text: n.name, texture: { tint: 0xffffff }, ...n, object: c }; c.position.set(n.x, n.y); c.document = d; c.controlIcon = icon; c.tooltip = t; c.isVisible = true; contents.push(d); return c; });
     Hooks.call("canvasTearDown", canvas); canvas.scene = { notes: { contents } }; this.layout();
   },
+  /* pins placed by hand, each with its own size and label side, drawn as Foundry draws them */
+  async own(list) {
+    const tex = await PIXI.Texture.fromURL("/pin.svg"), contents = []; this.crowded = []; pinsIn.removeChildren();
+    for (const n of list) {
+      const c = pinsIn.addChild(new PIXI.Container()), icon = c.addChild(new PIXI.Container()), size = n.size ?? 60, top = n.side === "top", t = c.addChild(new PIXI.Text(n.name ?? "", { fontSize: n.font ?? 24, fill: "#fff", stroke: "#222", strokeThickness: 4 }));
+      icon.icon = icon.addChild(new PIXI.Sprite(n.src ? await PIXI.Texture.fromURL(n.src) : tex)); icon.icon.width = icon.icon.height = size; icon.pivot.set(size / 2, size / 2); t.anchor.set(.5, top ? 1 : 0); t.position.set(0, (top ? -1 : 1) * (size / 2 + 12)); t.visible = !!n.name && !n.quiet;
+      const d = { entryId: "J", iconSize: size, fontSize: n.font ?? 24, text: n.name, texture: { tint: 0xffffff }, ...n, object: c }; c.position.set(n.x, n.y); c.document = d; c.controlIcon = icon; c.tooltip = t; c.isVisible = true; contents.push(d); this.crowded.push(c);
+    }
+    Hooks.call("canvasTearDown", canvas); canvas.scene = { notes: { contents } }; return this.layoutOwn();
+  },
+  layoutOwn(on = true) { layoutOwn(this.crowded.filter(c => c.isVisible), stage.scale.x, on); app.render(); return this.own2(); },
+  own2() { return this.crowded.map(c => ({ ...this.crowd2()[this.crowded.indexOf(c)], scale: c.controlIcon.scale.x, ty: c.y + c.tooltip.y, shown: c.tooltip.visible })); },
+  keep: keepPlace,
+  mixed(own) { const [a, b] = [true, false].map(v => this.crowded.filter(c => c.isVisible && !!c.document.kind === v)); layoutOwn(b, stage.scale.x, own, layoutCrowd(a, c => c.document.kind, stage.scale.x)); return this.own2(); },
   layout() { layoutCrowd(this.crowded.filter(c => c.isVisible), c => c.document.kind, stage.scale.x); app.render(); return this.crowd2(); },
   crowd2() { return this.crowded.map(c => ({ show: c.controlIcon.visible, x: c.x + c.controlIcon.x, y: c.y + c.controlIcon.y, label: c.x + c.tooltip.x, line: !!c.children.find(g => g.lssLine)?.geometry.graphicsData.length })); },
   refresh(i) { const c = this.crowded[i]; c.tooltip.position.set(0, 100); keepPlace(c); return this.crowd2()[i]; },
