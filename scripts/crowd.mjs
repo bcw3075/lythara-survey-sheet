@@ -2,7 +2,7 @@
    line to its true spot (fanOut). Only the picture and the label move, inside the pin itself: its saved place never changes, a click works where
    the picture is, and whatever hides the pin from someone hides its line too. Pins placed by hand, on any map, do the same. */
 import { fanOut } from "./rules.mjs";
-const PIN_PX = 32, LABEL_PX = 15, RANK = { village: 0, gate: 1, ruin: 2, camp: 3, site: 4 };
+const PIN_PX = 26, LABEL_PX = 15, RANK = { village: 0, gate: 1, ruin: 2, camp: 3, site: 4 };
 export const FAN_FROM = 1;   /* the zoom from which a crowd is spread out: a mile is 150 screen px there */
 const PALE = 0xf1e6c9, DARK = 0x1d150e;
 const placed = new WeakMap();   /* pin -> how it was last drawn: { zoom, show, dx, dy } in screen px from its true spot */
@@ -31,7 +31,7 @@ export const keepPlace = n => { if (placed.has(n) && n.controlIcon && !n.destroy
 /* They keep one size on the screen too (Rhea, 2026-12-28: "they get smaller the closer you get so they only need to slide when your zoomed out"), each as
    large beside the others as it was set. Only the picture and the label are touched. Foundry (and modules that style pins) put their place back now and
    then, but not their scale: each of the two that stands as we left it is reckoned from what it was before, anything else from what it is. */
-const OWN_PX = 27, PIN_MIN = 19, PIN_MAX = 43, NAME_MIN = 13, NAME_MAX = 18;   /* on the screen: the usual pin of a map; the others by their own size, none too small to click or in the way; names readable */
+const OWN_PX = 22, PIN_MIN = 15, PIN_MAX = 35, NAME_MIN = 13, NAME_MAX = 18;   /* on the screen: the usual pin of a map; the others by their own size, none too small to click or in the way; names readable */
 const within = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 /* screen px to one map unit of this pin's own picture, and of its name. usual: the usual saved size here */
 const sizeOf = (n, usual) => { const d = n.document, k = within(d.iconSize * OWN_PX / usual, PIN_MIN, PIN_MAX) / d.iconSize, font = d.fontSize || 32; return { k, kn: within(font * k, NAME_MIN, NAME_MAX) / font }; };
