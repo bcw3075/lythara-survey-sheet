@@ -904,14 +904,15 @@ const spread = () => game.settings.get(ID, "spreadPins");
 const seenPins = () => canvas.scene.notes.contents.map(d => d.object).filter(n => n && !n.destroyed && n.isVisible && n.visible && n.controlIcon);
 /* the copies under the mouse while pins are dragged or placed */
 const heldPins = () => (canvas.notes.preview?.children ?? []).filter(n => !n.destroyed && n.controlIcon && n.document);
+const savedSizes = which => canvas.scene.notes.contents.filter(which).map(d => d.iconSize);
 function layoutPins() {
   if (!canvas?.ready) return;
   const state = canvas.scene?.getFlag(ID, "state");
-  if (!state?.frame) { if (hexLines && !hexLines.destroyed) { hexLines.clear(); linesDrawn = null; } return layoutOwn(seenPins(), canvas.stage.scale.x, { on: spread(), held: heldPins() }); }
+  if (!state?.frame) { if (hexLines && !hexLines.destroyed) { hexLines.clear(); linesDrawn = null; } return layoutOwn(seenPins(), canvas.stage.scale.x, { on: spread(), held: heldPins(), sizes: savedSizes(() => true) }); }
   drawHexLines(canvas.stage.scale.x, state);
   const kinds = Object.fromEntries(world().pins.map(p => [p.id, p.kind]));
   const mine = n => n.document.getFlag(ID, "pinId"), pins = seenPins();
-  layoutOwn(pins.filter(n => !mine(n)), canvas.stage.scale.x, { on: spread(), held: heldPins().filter(n => !mine(n)), taken: layoutCrowd(pins.filter(mine), n => kinds[mine(n)], canvas.stage.scale.x) });
+  layoutOwn(pins.filter(n => !mine(n)), canvas.stage.scale.x, { on: spread(), held: heldPins().filter(n => !mine(n)), sizes: savedSizes(d => !d.getFlag(ID, "pinId")), taken: layoutCrowd(pins.filter(mine), n => kinds[mine(n)], canvas.stage.scale.x) });
 }
 let layoutQueued = false;
 function queueLayout() {
