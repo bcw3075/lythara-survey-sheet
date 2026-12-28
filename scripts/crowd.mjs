@@ -67,7 +67,7 @@ export function layoutOwn(notes, zoom, on = true, taken = []) {
   for (const b of boxes) { const parts = partsOf(b.n); b.fixed = !still.some(o => clash(o, parts)); if (b.fixed) still.push(parts); }
   boxes.sort((a, b) => b.fixed - a.fixed);   /* what stays has its place before the others look for theirs */
   const plain = [...taken.map(t => ({ x: t.x * k, y: t.y * k, w: t.w * k, above: t.above * k, below: t.below * k, fixed: true })), ...boxes.map(({ n, ...b }) => b)];
-  const key = JSON.stringify(plain); if (key !== lastOwn.key) lastOwn = { key, at: fanOut(plain).slice(taken.length) };
+  const key = JSON.stringify([taken.length, plain]); if (key !== lastOwn.key) lastOwn = { key, at: fanOut(plain).slice(taken.length) };
   boxes.forEach((b, i) => { const q = lastOwn.at[i] ?? b, s = zoom / k; if (q.x !== b.x || q.y !== b.y || placed.has(b.n)) placeOwn(b.n, zoom, (q.x - b.x) * s, (q.y - b.y) * s); });   /* no room: it stays on its spot, never hidden */
 }
 
@@ -80,5 +80,6 @@ export function layoutCrowd(notes, kindOf, zoom) {
   if (zoom >= FAN_FROM) { const key = JSON.stringify(boxes); if (key !== last.key) last = { key, at: fanOut(boxes) }; at = last.at; }
   else { const kept = []; at = boxes.map((p, i) => { const crowded = kept.some(o => Math.abs(p.x - o.x) < (p.w + o.w) / 2 && Math.abs(p.y - o.y) < p.above + p.below); if (crowded && !pins[i].hover) return null; kept.push(p); return p; }); }
   pins.forEach((n, i) => { const p = boxes[i], q = at[i]; placed.set(n, { zoom, show: !!q || !!n.hover, dx: q ? q.x - p.x : 0, dy: q ? q.y - p.y : 0 }); put(n); line(n); });
-  return boxes.flatMap((p, i) => at[i] ? [{ x: at[i].x / zoom, y: at[i].y / zoom, w: p.w / zoom, above: p.above / zoom, below: p.below / zoom }] : []);
+  /* a pin moved aside takes up its dot as well */
+  return boxes.flatMap((p, i) => { const q = at[i], as = (c, w, above, below) => ({ x: c.x / zoom, y: c.y / zoom, w: w / zoom, above: above / zoom, below: below / zoom }); return !q ? [] : [as(q, p.w, p.above, p.below), ...(q.x !== p.x || q.y !== p.y ? [as(p, 12, 6, 6)] : [])]; });
 }
