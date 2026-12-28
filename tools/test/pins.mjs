@@ -67,5 +67,14 @@ await test("on a sheet, a pin placed by hand steps aside from the sheet's own, w
   const b = await T(() => T.mixed(false)); assert.ok(b.every(p => !p.line) && b[2].x === 1206);
   for (const z of [1, 2]) { const c = await T(async z => { canvas.look({ x: 1200, y: 1100, scale: z }); await T.own([{ name: "Camp A", kind: "camp", x: 1200, y: 1100 }, { name: "Camp B", kind: "camp", x: 1205, y: 1100 }, { name: "Mine", x: 1202, y: 1100 }]); return T.mixed(true); }, z); assert.ok(c.some(p => p.line) && c[2].line, "a dot covered at " + z); for (const x of [1200, 1205]) assert.ok(Math.hypot(c[2].x - x, c[2].y - 1100) * z > 20); }
 });
+await test("the party's token on a sheet: 30 px on the screen at every zoom, its middle where it was, its name readable, however often Foundry puts its size back", async () => {
+  await T(() => T.party(1230, 1110, 1)); for (const z of [.13, .5, 1, 1.9, 4]) for (const reset of [false, true, false]) { const s = await T(([z, r]) => T.partySizes(z, r), [z, reset]); assert.ok(Math.abs(s.frame - 30) < 1e-6 && s.pic.every(v => Math.abs(v - 30) < 1e-6) && Math.abs(s.name - 15) < 1e-6, z + " " + JSON.stringify(s)); assert.ok(Math.hypot(s.mid.x - 1230, s.mid.y - 1110) < 1e-6); }
+});
+await test("a pin on the party stands aside with its line, far out and close up, the village too; the others stay as they were drawn", async () => {
+  const l = [{ name: "A village", kind: "village", x: 1200, y: 1100 }, { name: "Site", kind: "site", x: 1900, y: 1100 }];
+  for (const z of [.2, .9, 1, 2]) { await T(l => T.crowd(l), l); await T(z => T.party(1204, 1102, z), z); const a = await T(z => { canvas.look({ x: 1200, y: 1100, scale: z }); return T.beside(z); }, z);
+    assert.ok(a[0].show && a[0].line && Math.hypot(a[0].x - 1204, a[0].y - 1102) * z >= 28, z + JSON.stringify(a[0])); assert.ok(a[1].x === 1900 && !a[1].line); assert.deepEqual(await T(z => T.beside(z), z), a); }
+  await T(z => T.party(1204, 1220, z), 2); assert.ok((await T(() => { canvas.look({ x: 1200, y: 1100, scale: 2 }); return T.beside(2); })).every(p => !p.line));
+});
 await test("a page's pin moved aside on any map: the glow is on its picture", async () => { const a = await own(1, byHand.map((n, i) => ({ ...n, pageId: "h" + i }))); await T(b => T.open("h1", { box: b }), corner); await rest(); const m = await marks(); assert.equal(m.length, 1); assert.ok(Math.abs(m[0].x - a[1].x) < .01 && Math.abs(m[0].y - a[1].y) < .01); });
 await browser.close(); server.close(); console.log(`pins: ${ran - failed} of ${ran} passed`); process.exit(failed ? 1 : 0);

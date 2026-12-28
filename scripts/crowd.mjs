@@ -80,14 +80,43 @@ export function layoutOwn(notes, zoom, { on = true, taken = [], held = [], sizes
   for (const n of held) placeOwn(n, zoom, 0, 0, size.get(n));
 }
 
-/** A sheet's own pins, before those placed by hand; the answer is what they take up, for layoutOwn. notes: the pins of this sheet that this person can see. kindOf(note): village, gate, ruin, camp or site. */
-export function layoutCrowd(notes, kindOf, zoom) {
+/* ---------- the party's token on a sheet ---------- */
+/* It keeps one size on the screen like the pins round it (Rhea, 2026-12-28: "the party icon needs to be about the same size as all of the other icons on that map"),
+   a little larger, to be found among them. Only the drawing on this screen: the token's saved size, place, sight and gates are untouched. */
+const PARTY_PX = 30;
+const pictures = new WeakMap();   /* the token's picture -> the scale we set, { x, y }, and the one Foundry gave it, { px, py } */
+export function sizeParty(t, zoom) {
+  if (!t.mesh || t.destroyed) return; const { width: w, height: h } = t.document.getSize(), f = PARTY_PX / (w * zoom), m = t.mesh, was = pictures.get(m), ours = was && m.scale.x === was.x && m.scale.y === was.y;
+  const px = ours ? was.px : m.scale.x, py = ours ? was.py : m.scale.y; m.scale.set(px * f, py * f); pictures.set(m, { x: m.scale.x, y: m.scale.y, px, py });
+  /* its frame, name and click area, shrunk round its middle; Foundry sets where it stands but not these two */
+  t.scale.set(f); t.pivot.set(w / 2 * (1 - 1 / f), h / 2 * (1 - 1 / f));
+  for (const text of [t.nameplate, t.tooltip]) if (text) text.scale.set(LABEL_PX * w / ((text.style?.fontSize || 24) * PARTY_PX));
+}
+/** What it takes up, for the pins: they give way to it, or the village's pin would hide a party standing there. */
+export const partyBox = (t, zoom) => { const c = t.center; return { x: c.x * zoom, y: c.y * zoom, w: PARTY_PX, above: PARTY_PX / 2, below: PARTY_PX / 2 }; };
+/* a pin whose picture or name lies on the party stands aside from it, at any zoom, with its line; the others stay as they were drawn */
+let lastGave = { key: null, at: null };
+function giveWay(boxes, at, party) {
+  const parts = (p, q) => [{ x: q.x, y: q.y, w: PIN_PX / 2, h: PIN_PX / 2 }, { x: q.x, y: q.y + PIN_PX / 2 + 2 + LABEL_PX / 2, w: p.w * LEEWAY / 2, h: LABEL_PX / 2 }], his = party.map(o => ({ x: o.x, y: o.y, w: o.w * LEEWAY / 2, h: o.w * LEEWAY / 2 }));
+  const on = boxes.flatMap((p, i) => at[i] && clash(parts(p, at[i]), his) ? [i] : []); if (!on.length) return at;
+  const key = JSON.stringify([boxes, at, party]); if (key === lastGave.key) return lastGave.at;
+  const out = [...at]; for (const i of on) {
+    const rest = boxes.flatMap((p, j) => j !== i && out[j] ? [{ ...p, x: out[j].x, y: out[j].y, fixed: true }] : []);
+    out[i] = fanOut([...party.map(o => ({ ...o, fixed: true })), ...rest, boxes[i]]).at(-1) ?? at[i];
+  }
+  lastGave = { key, at: out }; return out;
+}
+
+/** A sheet's own pins, before those placed by hand; the answer is what they take up, for layoutOwn. notes: the pins of this sheet that this person can see. kindOf(note): village, gate, ruin, camp or site.
+    party: the party tokens in sight here, from partyBox. */
+export function layoutCrowd(notes, kindOf, zoom, party = []) {
   const rank = n => RANK[kindOf(n)] ?? 5, pins = [...notes].sort((a, b) => rank(a) - rank(b) || (a.document.id < b.document.id ? -1 : 1));   /* by id, for the layer's own order changes */
   /* measured in screen px from the map's own corner, so panning changes nothing */
   const boxes = pins.map(n => ({ x: n.document.x * zoom, y: n.document.y * zoom, w: Math.max(PIN_PX, (n.document.text || n.document.label || "").length * 8), above: PIN_PX / 2, below: PIN_PX / 2 + LABEL_PX + 4, stays: rank(n) === 0 }));
   let at;
   if (zoom >= FAN_FROM) { const key = JSON.stringify(boxes); if (key !== last.key) last = { key, at: fanOut(boxes) }; at = last.at; }
   else { const kept = []; at = boxes.map((p, i) => { const crowded = kept.some(o => Math.abs(p.x - o.x) < (p.w + o.w) / 2 && Math.abs(p.y - o.y) < p.above + p.below); if (crowded && !pins[i].hover) return null; kept.push(p); return p; }); }
+  if (party.length) at = giveWay(boxes, at, party);
   pins.forEach((n, i) => { const p = boxes[i], q = at[i]; placed.set(n, { zoom, show: !!q || !!n.hover, dx: q ? q.x - p.x : 0, dy: q ? q.y - p.y : 0 }); put(n); line(n); });
   /* a pin moved aside takes up its dot as well */
   return boxes.flatMap((p, i) => { const q = at[i], as = (c, w, above, below) => ({ x: c.x, y: c.y, w, above, below }); return !q ? [] : [as(q, p.w, p.above, p.below), ...(q.x !== p.x || q.y !== p.y ? [as(p, 12, 6, 6)] : [])]; });
