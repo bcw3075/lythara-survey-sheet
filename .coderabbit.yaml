@@ -1,0 +1,14 @@
+# Only on the review branch, never on main: read the module's code, not its docs, tests or built files.
+language: en-US
+reviews:
+  profile: chill
+  request_changes_workflow: false
+  high_level_summary: false
+  poem: false
+  auto_review:
+    enabled: false
+  path_filters:
+    - "scripts/**"
+    - "!docs/**"
+    - "!tools/**"
+    - "!dist/**"
