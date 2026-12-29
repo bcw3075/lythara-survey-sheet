@@ -431,8 +431,8 @@ const sheetsSaid = (word, { sheets, failed }) => { const all = sheets.length + f
 async function pinFolder() {
   return game.folders.find(f => f.type === "JournalEntry" && f.name === PIN_FOLDER) ?? Folder.create({ name: PIN_FOLDER, type: "JournalEntry" });
 }
-/* A pin's journal carries its name and whether players know it. It is written when it is made, and by applySheet for a pin that is new in the data or whose name or
-   "players know it" changed in it; never here, so a pin the GM has revealed (or renamed) in Foundry isn't hidden again by a redraw. */
+/* A pin's journal carries its name and whether players know it. It is written when it is made, and by applySheet for a pin whose name or
+   "players know it" changed in the data, or that comes back in it; never here, so a pin the GM has revealed (or renamed) in Foundry isn't hidden again by a redraw. */
 async function syncPins(scene, pins) {
   const notes = scene.notes.contents, seen = new Set(), creates = [], updates = [], folder = await pinFolder();
   const entryFor = async p => game.journal.find(j => j.getFlag(ID, "pinId") === p.id) ?? await JournalEntry.create({ name: p.name, folder: folder.id, ownership: { default: p.known ? 1 : 0 }, flags: { [ID]: { managed: true, pinId: p.id } }, pages: [{ name: p.name, type: "text", text: { content: "", format: 1 } }] });
@@ -487,9 +487,10 @@ export async function applySheet(raw, sceneArg, { keep = [] } = {}) {
     await pinTurn(async () => { const w = world(), old = new Map(w.pins.map(p => [p.id, p]));
       for (const p of next.pins ?? []) if (keep.includes(p.id) && old.has(p.id)) { p.x = old.get(p.id).x; p.y = old.get(p.id).y; }
       /* the journals first, before the data is saved and before any drawing: if something fails on the way, the same data can be applied again */
-      /* a pin that wasn't in the last data may have been in an earlier one, and its journal from then is still there, perhaps open to players: it is set by this data too */
+      /* a pin that wasn't in the last data may have been in an earlier one, and its journal from then is still there, perhaps open to players: it is closed
+         when this data says they don't know it. It is never opened for coming back, nor by a new name: the GM may have closed it by hand */
       for (const p of next.pins ?? []) { const o = old.get(p.id); if (o && o.known === p.known && o.name === p.name) continue;
-        for (const j of game.journal.filter(j => j.getFlag(ID, "pinId") === p.id && j.getFlag(ID, "managed"))) await j.update({ name: p.name, "ownership.default": p.known ? Math.max(1, j.ownership.default ?? 0) : 0 }); }
+        for (const j of game.journal.filter(j => j.getFlag(ID, "pinId") === p.id && j.getFlag(ID, "managed"))) await j.update({ name: p.name, ...((o ? o.known !== p.known : !p.known) ? { "ownership.default": p.known ? Math.max(1, j.ownership.default ?? 0) : 0 } : {}) }); }
       await saveWorld({ ...w, ...next }); });
     if (sceneArg) return { ok: true, sheets: [{ scene: sceneArg.id, name: sceneArg.name, ...(await renderSheet(sceneArg)) }], failed: [] };
     const r = await renderSheets(sheetScenes()); return { ok: !r.failed.length, ...r };
@@ -1091,12 +1092,12 @@ async function addNotes(scene, notes) {
   return { added: add.map(f => f.kind), unknown: parsed.unknown, ...r };
 }
 /* where the party is in the world: its token on the active sheet, else its marker on the World Map. Members' own tokens stay on the last sheet when the
-   marker goes to ground no sheet covers (partyFollowMarker), so on their own they count only while the marker is on that sheet's ground too */
+   marker goes to ground no sheet covers (partyFollowMarker), so on their own they don't count while it is there */
 function partyWorldPoint() {
   const party = partyActor(); if (!party) return null;
-  const s = game.scenes.active, frame = s?.getFlag(ID, "state")?.frame, own = frame ? partyOn(s, party) : [];
+  const s = game.scenes.active, own = s?.getFlag(ID, "state")?.frame ? partyOn(s, party) : [];
   const meta = survey(), marker = meta?.sceneId && game.scenes.get(meta.sceneId)?.tokens.find(t => t.actorId === party.id), w = marker ? mapGeometry().toWorld(tokenCentre(marker)) : null;
-  if (own.length && (!w || inFrame(frame, w) || own.some(t => t.actorId === party.id))) { const c = centroid(own); return { ...toMiles(s, c.x, c.y), from: s.id }; }
+  if (own.length && (!w || own.some(t => t.actorId === party.id) || sheetScenes().some(o => inFrame(o.getFlag(ID, "state").frame, w)))) { const c = centroid(own); return { ...toMiles(s, c.x, c.y), from: s.id }; }
   return w ? { ...w, from: meta.sceneId } : null;
 }
 /** Make an encounter map at a world point (default: where the party is). The party's members are put in the middle when the
